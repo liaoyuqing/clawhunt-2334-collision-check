@@ -1,0 +1,12 @@
+[project]
+name = "collision-check"
+version = "1.0.0"
+description = "Anti-collision (duplicate lead) detection service for a membership-space CRM"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+markers = ["perf: 100000-row performance benchmark (needs a live PostgreSQL 16 with pg_trgm)"]
+

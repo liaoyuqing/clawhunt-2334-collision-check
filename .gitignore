@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.env
+REQUIREMENT.md
+problem-raw.json
+REVIEW.md
+*.log.tmp
+.tmp/
+*.log
+logs/
