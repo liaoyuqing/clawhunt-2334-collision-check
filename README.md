@@ -1,0 +1,173 @@
+# collision-check — 会员空间 CRM 防撞单检测服务
+
+同一组织（org）内新增/编辑/批量导入/外部留资一条线索时，判断这家企业是否已经被报过，
+并给出处理建议（拦截 / 从公海认领 / 人工确认重复）。服务只做「检测」，不写线索库，
+由调用方（线索录入接口、导入任务、留资回调）在写入前调用。
+
+## 1. 环境要求
+
+- Python 3.11+
+- PostgreSQL 16 + pg_trgm 1.6（第 4 条规则依赖 `similarity()` 与 GIN trigram 索引）
+- 依赖见 `requirements.txt`（FastAPI / SQLAlchemy 2 / Alembic / psycopg 3 / pytest）
+
+## 2. 配置（只从环境变量读，代码里没有任何密钥）
+
+| 变量 | 必填 | 说明 |
+| --- | --- | --- |
+| `DATABASE_URL` | 是 | SQLAlchemy URL，例如 `postgresql+psycopg://user:password@db-host:5432/collision_check` |
+| `PHONE_HASH_SALT` | 是 | 手机号哈希用的盐；上线后不可更换，否则历史哈希全部失配 |
+| `ALEMBIC_DATABASE_URL` | 否 | 仅迁移时可覆盖 `DATABASE_URL` |
+| `TEST_DATABASE_URL` | 测试时 | pytest 用的库，必须已可连接 |
+
+参考 `.env.example`；`.env` 已被 `.gitignore` 忽略。
+
+## 3. 初始化数据库
+
+```bash
+python -m venv .venv && . .venv/Scripts/activate   # Windows；Linux 用 .venv/bin/activate
+pip install -r requirements.txt
+
+export DATABASE_URL='postgresql+psycopg://user:password@db-host:5432/collision_check'
+python scripts/prepare_db.py          # 目标库不存在时创建（幂等）
+python -m alembic upgrade head        # 建表 + pg_trgm 扩展 + GIN 索引
+```
+
+迁移 `alembic/versions/0001_leads_and_trgm.py` 会：
+
+1. `CREATE EXTENSION IF NOT EXISTS pg_trgm`；
+2. 建 `users`、`leads` 两张表（统一 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`）；
+3. 建 4 个索引：`(org_id, uscc)`、`(org_id, contact_mobile_hash)`、`(org_id, company_name_norm)`
+   三个 btree，以及 `company_name_norm gin_trgm_ops` 的 GIN 索引（均带 `WHERE deleted_at IS NULL` 的部分条件）。
+
+## 4. 运行
+
+```bash
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+curl -s localhost:8000/healthz
+curl -s -X POST localhost:8000/api/v1/organizations/$ORG_ID/collision-checks \
+  -H 'Content-Type: application/json' -H "X-Actor-User-Id: $ACTOR_ID" \
+  -d '{"company_name":"杭州云启智造科技有限公司","uscc":"DEMO91330100MA2AB1X2"}'
+```
+
+`X-Actor-User-Id` 是 mock 身份：真实部署由 JWT 的 subject 得到当前顾问 id，见 `app/api.py` 的 `_actor_from_header`。
+
+响应示例（`matched_owner_type` 只给桶位，绝不返回他人姓名或 user_id）：
+
+```json
+{
+  "is_collision": true,
+  "level": "strong",
+  "matched_lead_id": "…",
+  "matched_owner_type": "other_rep",
+  "matched_registered_at": "2026-11-25T04:00:00Z",
+  "matched_stage": "following",
+  "suggestion": "block",
+  "matched_rules": ["uscc_exact"],
+  "similarity": 1.0,
+  "reason": "命中规则：统一社会信用代码完全一致（强度 strong）"
+}
+```
+
+## 5. 规则与决策（固定阈值，全部硬编码在 `app/rules.py`）
+
+匹配范围：同一 `org_id`、`deleted_at IS NULL`、且不是「lost 且关闭超过 90 天」的线索。
+
+| 规则码 | 判据 | 强度 |
+| --- | --- | --- |
+| `uscc_exact` | 归一化信用代码完全相同（去空格/连字符、大写） | strong |
+| `mobile_hash_exact` | `contact_mobile_hash` 相同（sha256(salt:digits)，库内不存明文） | strong |
+| `company_name_norm_exact` | 归一化企业名完全相同 | strong |
+| `company_name_similarity` | `similarity(norm, norm) >= 0.85` | weak |
+| `company_name_containment` | 互相包含，且较短者 ≥ 4 个字 | weak |
+
+建议：strong 且归属他人或自己 → `block`；strong 且在公海（`public_pool`）→ `claim_from_pool`；weak → `confirm_duplicate`；none → `null`。
+
+去重与假阳性控制：
+
+- 规则 1–3 命中即返回，不再跑相似度，避免把「同名不同城」的噪声混进强匹配；
+- 归一化**不裁掉**「有限公司 / 股份有限公司 / 分公司」等后缀：只差后缀的名称仍算不同名字，
+  交给规则 4 的相似度/包含判断，避免把「XX 有限公司」与「XX 股份有限公司」直接判成同名；
+- 弱匹配三个分支各自最多取 20 行候选，再按相似度 + 注册时间排序取第一条，
+  保证同一候选多次调用结果稳定（幂等），不因数据增长而抖动；
+- 90 天窗口只在 `stage='lost'` 且 `lost_closed_at` 存在时生效，避免未关闭的 lost 线索被永久豁免。
+
+### 关于 0.85 在中文名上的实际可达性
+
+pg_trgm 把每个汉字当作一个「词」，3-gram 数量随名称长度线性增长，因此短名的相似度上限很低。
+本机 PostgreSQL 16.16 + pg_trgm 1.6 实测：
+
+| 名称长度 | 差异 | similarity |
+| --- | --- | --- |
+| 12 字 | 换 2 字 | 0.6250 |
+| 21 字 | 换 1 字 | 0.8333（未达 0.85） |
+| 30 字 | 换 1 字 | 0.8788（达 0.85） |
+| 30 vs 31 字 | 多一个「市」 | 0.8529（达 0.85） |
+
+即：0.85 这条阈值实际只管得住较长名称；短名重复主要靠「包含 + 较短者 ≥4 字」这条与之并列的规则兜底，
+这也正是需求里两条并列、任一成立即为 weak 的原因。阈值本身按需求硬编码，不做本地化调整。
+
+## 6. 索引与查询计划
+
+`%`（相似度算子）走 GIN trigram 索引；但该算子用的是 `pg_trgm.similarity_threshold`（默认 0.3），
+在 10 万条中文企业名上会一次带回几千行再逐行算 `similarity()`，单次可到 90 ms。
+因此 `app/collision.py` 在相似度分支内用 `SET LOCAL pg_trgm.similarity_threshold = 0.84` 收紧索引扫描，
+查询结束立即还原为 `DEFAULT`；规则本身仍由 `similarity(...) >= 0.85` 精确判定，阈值边界不受影响。
+
+实测（10 万条）：收紧前 GIN 扫描出 3275 行、Heap Fetches 2336 个数据块、14.7 ms；
+收紧后同样语句 `exact=1` 个数据块、1.0 ms。
+
+另外，包含规则的「库内名是候选名的子串」方向被改写成 `company_name_norm = ANY(所有子串)`，
+用 btree 等式索引而不是对每行调用 `position()`，避免全表函数计算。
+
+## 7. 测试
+
+```bash
+export TEST_DATABASE_URL='postgresql+psycopg://user:password@db-host:5432/2334_test'
+export PHONE_HASH_SALT='unit-test-salt'
+python -m pytest                       # 全部 36 条
+python -m pytest -m 'not perf'         # 跳过 10 万条性能用例
+```
+
+测试会 `DROP SCHEMA public CASCADE` 后跑 `alembic upgrade head`，再按 org 隔离数据，
+所以每条用例互不影响，也不会 truncate 掉性能数据。覆盖：
+
+- `tests/test_rules.py`：19 条，4 条规则各 ≥2 用例（1/2/3/6），3 种建议各 ≥2 用例（block 2 / claim_from_pool 2 / confirm_duplicate 3）；
+- `tests/test_privacy.py`：返回体既不含他人姓名也不含 user_id（含 HTTP 层断言）；
+- `tests/test_lost_window.py`：lost 关闭 91 天不再触发、90 天仍触发、软删除与跨 org 不参与；
+- `tests/test_api.py`：端点契约、422/400 分支；
+- `tests/test_perf.py`：10 万条库 P95 < 50 ms（`-m perf`）。
+
+## 8. 性能测试
+
+```bash
+export DATABASE_URL='postgresql+psycopg://user:password@db-host:5432/2334_test'
+export PHONE_HASH_SALT='perf-salt'
+python scripts/perf_check.py --seed      # 造 10 万条虚构线索后测
+python scripts/perf_check.py             # 复用库里已有的 10 万条
+```
+
+脚本先 COPY 10 万行，再 `VACUUM (ANALYZE)`（COPY 后没有统计信息，规划器会误判成顺序扫描），
+然后测 300 次服务调用与 50 次 HTTP 调用，写 `docs/checks/perf-check.json`，P95 ≥ 50 ms 时退出码非 0。
+实测结果见 `docs/checks/`。
+
+## 9. 与依赖工单的对接点
+
+本服务不写线索，要求上游在写入前把三个派生列算好（迁移里已建索引，缺失会导致规则 1–3 失效）：
+
+- `company_name_norm = app.normalize.normalize_company_name(company_name)`；
+- `uscc = app.normalize.normalize_uscc(uscc)`；
+- `contact_mobile_hash = app.hashing.hash_mobile(contact_mobile, PHONE_HASH_SALT)`，
+  原文手机号不落库。
+
+线索状态机需要维护两个字段以支撑 90 天窗口：`stage`（含 `lost`）与 `lost_closed_at`
+（线索进入 lost 的时间）。历史数据回填建议按 `id` 分批 update，回填后 `REINDEX` 一次 trigram 索引。
+
+身份：`X-Actor-User-Id` 由上游网关注入（当前为 mock），服务只用它判断 self / other_rep。
+
+## 10. 已知边界
+
+- 只按企业名做模糊匹配，不含「同一法人 / 同一地址」等更强证据；
+- 名称相似度对短中文名不敏感（见 §5 实测表），依赖包含规则兜底，仍有「XX 科技有限公司」与
+  「XX 科技有限责任公司」被判为 none 的可能，这是 0.85 固定阈值的结果，未做本地放宽；
+- `leads` 表按 org 分区前，GIN 索引是全局的，超大租户会与其他租户共享索引页；
+- 批量导入时如逐条调用，建议在应用层复用同一 Session 并在事务外调用，避免长事务持有快照。
