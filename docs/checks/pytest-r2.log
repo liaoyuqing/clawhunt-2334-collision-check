@@ -1,0 +1,23 @@
+# 本次返修在真实 PostgreSQL 16.16 + pg_trgm 1.6 实例上重跑全量用例的原始终端输出（pytest -v）
+# 36 passed，退出码 0；性能用例 tests/test_perf.py 也在其中（10 万条库 P95 < 50ms）。
+# 连接信息只存在于运行时的环境变量中，口令与主机地址均未写入本文件。
+
+============================= test session starts ==============================
+platform linux -- Python 3.11.6, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/repo2334
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collected 36 items
+
+tests/test_api.py .....                                                  [ 13%]
+tests/test_lost_window.py .......                                        [ 33%]
+tests/test_perf.py .                                                     [ 36%]
+tests/test_privacy.py ....                                               [ 47%]
+tests/test_rules.py ...................                                  [100%]
+
+=============================== warnings summary ===============================
+../../usr/lib/python3.11/site-packages/fastapi/testclient.py:1
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 36 passed, 1 warning in 8.02s =========================

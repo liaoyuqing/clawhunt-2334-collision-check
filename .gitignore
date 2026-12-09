@@ -10,4 +10,5 @@ REVIEW.md
 *.log.tmp
 .tmp/
 *.log
+!docs/checks/*.log
 logs/

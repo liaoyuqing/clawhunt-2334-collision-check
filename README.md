@@ -150,6 +150,33 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 然后测 300 次服务调用与 50 次 HTTP 调用，写 `docs/checks/perf-check.json`，P95 ≥ 50 ms 时退出码非 0。
 实测结果见 `docs/checks/`。
 
+### 8.1 性能结果截图
+
+**结果截图见 `docs/checks/perf-result.png`。** 这张图由 `scripts/make_perf_figure.py`
+直接读取 `docs/checks/perf-check.json` 渲染而成（`python scripts/make_perf_figure.py` 可重新生成），
+所以图里的每个数字都来自同目录的基准报告，不会与机器可读证据对不上。
+图的画面自上而下分三块：
+
+1. **终端输出区**：`python scripts/perf_check.py` 的真实 stdout——`rows=100000`、
+   `service` 与 `http` 两行完整 JSON、`postgres 16.16 (Debian 16.16-1.pgdg13+1) pg_trgm 1.6`，
+   末行是 `RESULT PASS threshold=50ms`。
+2. **性能汇总表**：每行一个口径，与上面的 JSON 一一对应。
+   - 「库中线索行数 rows」= `rows`：参与匹配的虚构线索条数，验收要求 100000。
+   - 「服务层调用次数 iterations」= `service.iterations`：服务层 `detect_collision()` 的调用次数，验收要求 300 次。
+   - 「服务层 P50 / P95 / P99 / max」= `service.p50_ms / p95_ms / p99_ms / max_ms`：
+     单次检测耗时的百分位，**P95 即验收指标，必须小于 50 ms**。
+   - 「HTTP 端到端调用次数 / P95」= `http.iterations / http.p95_ms`：进程内 HTTP 端点连同框架开销的耗时。
+   - 「PostgreSQL / pg_trgm」= `postgres_version` 与 `pg_trgm_version`：实测数据库与扩展版本。
+   - 「验收阈值 threshold」= 50 ms：与 `scripts/perf_check.py` 里的判定阈值一致。
+3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50 / P95 / P99 / max
+   与 HTTP P95；红色虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
+   图底部给出结论 `P95 = 16.828 ms < threshold 50 ms → PASS`。
+
+截图对应的同值文本证据在 `docs/checks/`：`perf-check.json`（基准报告）、
+`perf-check.txt`（脚本 stdout）、`perf-check-rerun-pg16.txt`（返修时在真实
+PostgreSQL 16.16 + pg_trgm 1.6 实例上重跑的原始终端输出）、`ac-states.log`（逐条 AC 的
+「AC / 状态项 / 期望值 / 实测值 / 证据文件」表）与 `pytest-r2.log`（全量用例输出，36 passed）。
+
 ## 9. 与依赖工单的对接点
 
 本服务不写线索，要求上游在写入前把三个派生列算好（迁移里已建索引，缺失会导致规则 1–3 失效）：
