@@ -7,6 +7,9 @@ requires-python = ">=3.11"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-q"
-markers = ["perf: 100000-row performance benchmark (needs a live PostgreSQL 16 with pg_trgm)"]
+addopts = "-q -rs"
+markers = [
+    "perf: 100000-row performance benchmark (needs a live PostgreSQL 16 with pg_trgm)",
+    "needs_cjk_trigrams: similarity tests; skipped when the database ctype yields no CJK trigrams",
+]
 

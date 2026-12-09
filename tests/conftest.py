@@ -36,6 +36,39 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 import app.models  # noqa: E402,F401  (register the tables on Base.metadata)
 
 
+CJK_SKIP_REASON = (
+    "DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS "
+    "(pg_trgm yields no trigram for CJK text, so similarity() is always 0.0 "
+    "and rule 4 can never match). See README section 1 and scripts/preflight_db.py "
+    "for the createdb command."
+)
+
+
+@pytest.fixture(scope="session")
+def cjk_trigrams(engine) -> bool:
+    """Does this database generate trigrams for CJK text?
+
+    A plain C locale classifies CJK characters as non-word characters, so
+    show_trgm() is empty and similarity() returns 0.0 for every Chinese name.
+    The probe runs once per session and the similarity tests skip loudly
+    (with the reason below) instead of failing in a confusing way.
+    """
+    with engine.connect() as connection:
+        trigrams = connection.execute(text("SELECT show_trgm('测试')::text")).scalar_one()
+    return trigrams != "{}"
+
+
+@pytest.fixture(autouse=True)
+def _require_cjk_trigrams(request, cjk_trigrams):
+    """Skip the similarity-dependent tests when the database cannot do trigrams."""
+    if cjk_trigrams:
+        return
+    marker = request.node.get_closest_marker("needs_cjk_trigrams")
+    if marker is None:
+        return
+    pytest.skip(CJK_SKIP_REASON)
+
+
 @pytest.fixture(scope="session")
 def engine():
     eng = create_engine(TEST_DATABASE_URL, future=True)

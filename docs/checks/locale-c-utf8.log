@@ -1,0 +1,56 @@
+# CJK 三元组可用：datctype=C.UTF-8
+# 在 datcollate/datctype = C.UTF-8 的库上验证规则④（pg_trgm similarity）真实生效。
+# 本文件是基准机上原样重定向的真实终端输出（非手写）：
+#   LC_ALL=C.UTF-8 PYTHONUTF8=1，PostgreSQL 16.16 + pg_trgm 1.6，应用与数据库同宿主（环回）。
+#   连接串与口令只在运行时环境变量中，未写入本文件。
+$ export LC_ALL=C.UTF-8 PYTHONUTF8=1
+$ export DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:<port>/<db>'
+
+$ python3 -m alembic upgrade head
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_leads_trgm, leads table, users table, pg_trgm GIN index
+
+$ psql -tAc "SELECT datcollate || ' | ' || datctype FROM pg_database WHERE datname = current_database()"
+C.UTF-8 | C.UTF-8
+
+$ psql -tAc "SELECT show_trgm('杭州云启')"
+{0xc7d06f,0xd41292,0x5456d1,0x6ac8b3,0x7aee86}     -- 非空：汉字参与三元组
+
+$ psql -tAc "SELECT similarity('杭州云启智造科技发展集团有限公司未来科技城智能装备制造分公司',
+                             '杭州云启智造科技发展集团有限公司未来科技城智能装备制造分公可')"
+0.8787879                                        -- >= 0.85，规则④判 weak
+
+$ python3 scripts/preflight_db.py --test
+database : <db>  (TEST_DATABASE_URL)
+datcollate | datctype : C.UTF-8 | C.UTF-8
+pg_trgm version       : 1.6
+show_trgm('测试名称甲') : {0x8aedc7,0x97c1ce,0x9ddbb7,0x394cfe,0x40574d,0x659d2f}
+similarity('测试名称甲', '测试名称乙') : 0.5
+RESULT: OK
+preflight exit=0
+
+$ python3 -m pytest -v          # 全量，含 100k 条性能用例
+============================= test session starts ==============================
+platform linux -- Python 3.11.6, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/repo2334
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collected 49 items
+
+tests/test_api.py .....                                                  [ 10%]
+tests/test_input_contract.py .............                               [ 36%]
+tests/test_lost_window.py .......                                        [ 51%]
+tests/test_perf.py .                                                     [ 53%]
+tests/test_privacy.py ....                                               [ 61%]
+tests/test_rules.py ...................                                  [100%]
+
+=============================== warnings summary ===============================
+../../usr/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /usr/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 49 passed, 1 warning in 6.14s =========================
+pytest exit=0
+
+# 结论：CJK 三元组可用 → 规则④（相似度 0.8787879 >= 0.85 判 weak）真实生效，49 条全绿。

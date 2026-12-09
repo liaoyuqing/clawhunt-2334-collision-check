@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import uuid
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -51,6 +53,7 @@ def test_strong_hit_hides_other_rep_identity(session, org_id, actor):
     assert set(_all_keys(payload)).isdisjoint(FORBIDDEN_KEYS)
 
 
+@pytest.mark.needs_cjk_trigrams
 def test_weak_hit_hides_other_rep_identity(session, org_id, actor):
     rep = add_user(session, org_id, "李四")
     add_lead(

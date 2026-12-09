@@ -10,6 +10,29 @@
 - PostgreSQL 16 + pg_trgm 1.6（第 4 条规则依赖 `similarity()` 与 GIN trigram 索引）
 - 依赖见 `requirements.txt`（FastAPI / SQLAlchemy 2 / Alembic / psycopg 3 / pytest）
 
+### 1.1 数据库 ctype 必须能识别 CJK
+
+pg_trgm 用数据库 **ctype** 判断哪些字符算「词字符」、据此切三元组。库的 `datctype` 必须是能识别中文的
+UTF-8 locale（`C.UTF-8` / `zh_CN.UTF-8` / `en_US.UTF-8`）；在纯 `C` locale 下汉字被当作非词字符，
+pg_trgm 不为它们生成任何三元组，`similarity()` 恒为 `0`，**第 4 条规则会静默地永不命中**。
+
+建库时就把 locale 定好（`template0` + 显式 locale）：
+
+```bash
+createdb --template=template0 --lc-ctype=C.UTF-8 --lc-collate=C.UTF-8 collision_check
+```
+
+**启动前校验**：`python scripts/preflight_db.py`（检查 `DATABASE_URL`）或
+`python scripts/preflight_db.py --test`（检查 `TEST_DATABASE_URL`）会打印
+`datcollate | datctype`、pg_trgm 版本、`show_trgm('测试名称甲')` 与 `similarity(...)`。
+CJK 三元组为空时它以 **退出码 2** 结束并给出上面那条建库命令；可用时输出 `RESULT: OK`、退出码 0。
+建议把它放进部署流水线与服务启动脚本的第一行。
+
+CTYPE 不满足时 pytest 不会静默：依赖相似度的 3 条用例会被 **skip 并打印原因**
+（`DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS ...`），其余用例照常执行。
+两种库上的真实输出见 `docs/checks/locale-c-utf8.log`（可用，`similarity=0.8787879`、49 passed）
+与 `docs/checks/locale-c-locale.log`（`C`，`show_trgm={}`、`similarity=0`、45 passed / 3 skipped）。
+
 ## 2. 配置（只从环境变量读，代码里没有任何密钥）
 
 | 变量 | 必填 | 说明 |
@@ -46,7 +69,7 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 curl -s localhost:8000/healthz
 curl -s -X POST localhost:8000/api/v1/organizations/$ORG_ID/collision-checks \
   -H 'Content-Type: application/json' -H "X-Actor-User-Id: $ACTOR_ID" \
-  -d '{"company_name":"杭州云启智造科技有限公司","uscc":"DEMO91330100MA2AB1X2"}'
+  -d '{"company_name":"杭州云启智造科技有限公司","uscc":"DEM9133010MA2AB1X2"}'
 ```
 
 `X-Actor-User-Id` 是 mock 身份：真实部署由 JWT 的 subject 得到当前顾问 id，见 `app/api.py` 的 `_actor_from_header`。
@@ -180,6 +203,11 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 pytest 性能用例写出的结构化结果）、`docs/checks/pytest-final.log`（同一次会话的全量用例输出）与
 `docs/checks/ac-states.log`（逐条 AC 的「AC / 状态项 / 期望值 / 实测值 / 证据文件」表），
 数字互为同源。
+
+**测量拓扑**：这一组数值（`perf-check.json` 与截图）是在**数据库与应用/压测进程同宿主**的环境下取得的，
+走环回连接（RTT < 1 ms），衡量的是服务自身的处理开销。把同一个用例从异地经公网隧道复跑，
+单次查询会叠加数十毫秒的网络往返，服务层 P95 会到 200 ms 量级——那是链路延迟，与实现无关，
+两组数字不可直接比较。复现性能结论时请让应用与数据库同机。
 
 ### 8.2 入参校验与返回体取值
 

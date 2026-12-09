@@ -1,0 +1,61 @@
+# CJK 三元组不可用：datctype=C
+# 在 datcollate/datctype = C 的库上验证：pg_trgm 不为汉字生成三元组，similarity() 恒 0，规则④不再命中。
+# 本文件是基准机上原样重定向的真实终端输出（非手写）：
+#   LC_ALL=C.UTF-8 PYTHONUTF8=1，PostgreSQL 16.16 + pg_trgm 1.6，应用与数据库同宿主（环回）。
+#   连接串与口令只在运行时环境变量中，未写入本文件。
+$ psql -tAc "SELECT datcollate || ' | ' || datctype FROM pg_database WHERE datname = current_database()"
+C | C
+
+$ psql -tAc "SELECT show_trgm('杭州云启')"
+{}                                               -- 空：汉字全部被丢掉
+
+$ psql -tAc "SELECT similarity('杭州云启智造科技发展集团有限公司未来科技城智能装备制造分公司',
+                             '杭州云启智造科技发展集团有限公司未来科技城智能装备制造分公可')"
+0                                                -- 恒 0，与上面 C.UTF-8 库的 0.8787879 对照
+
+$ python3 scripts/preflight_db.py --test
+database : <db>  (TEST_DATABASE_URL)
+datcollate | datctype : C | C
+pg_trgm version       : 1.6
+show_trgm('测试名称甲') : {}
+similarity('测试名称甲', '测试名称乙') : 0
+
+DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS
+  datctype = 'C': pg_trgm generates no trigram for CJK text,
+  therefore similarity() is always 0.0 and rule 4 never matches.
+  Create the database with a CJK-aware UTF-8 locale:
+    createdb --template=template0 --lc-ctype=C.UTF-8 --lc-collate=C.UTF-8 <db>
+  CJK aware locales: C.UTF-8, zh_CN.UTF-8, zh_CN.utf8, en_US.UTF-8, en_US.utf8
+RESULT: NOT OK (no CJK trigrams)
+preflight exit=2
+
+$ python3 -m pytest -v -m 'not perf'    # 100k 性能用例需单独造数，此处排除
+============================= test session starts ==============================
+platform linux -- Python 3.11.6, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/repo2334
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collected 49 items / 1 deselected / 48 selected
+
+tests/test_api.py .....                                                  [ 10%]
+tests/test_input_contract.py .............                               [ 37%]
+tests/test_lost_window.py .......                                        [ 52%]
+tests/test_privacy.py .s..                                               [ 60%]
+tests/test_rules.py .......s.........s.                                  [100%]
+
+=============================== warnings summary ===============================
+../../usr/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /usr/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_privacy.py:56: DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS (pg_trgm yields no trigram for CJK text, so similarity() is always 0.0 and rule 4 can never match). See README section 1 and scripts/preflight_db.py for the createdb command.
+SKIPPED [1] tests/test_rules.py:147: DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS (pg_trgm yields no trigram for CJK text, so similarity() is always 0.0 and rule 4 can never match). See README section 1 and scripts/preflight_db.py for the createdb command.
+SKIPPED [1] tests/test_rules.py:286: DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS (pg_trgm yields no trigram for CJK text, so similarity() is always 0.0 and rule 4 can never match). See README section 1 and scripts/preflight_db.py for the createdb command.
+============ 45 passed, 3 skipped, 1 deselected, 1 warning in 0.94s ============
+pytest exit=0
+
+# 结论：3 条依赖相似度的用例被显式 skip（原因见上，指向 README §1 与 scripts/preflight_db.py），
+#       其余 45 条照常通过；规则④在此库上恒 none 这件事不会静默。

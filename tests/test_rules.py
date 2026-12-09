@@ -7,6 +7,8 @@ pg_trgm 1.6 returns for the normalized strings (verified with similarity()).
 from __future__ import annotations
 
 import uuid
+
+import pytest
 from datetime import timedelta
 
 from tests.support import NOW, add_lead, add_user, detect
@@ -142,6 +144,7 @@ def test_rule3_same_name_in_another_org_is_not_a_collision(session, org_id, acto
 
 
 # ---------------------------------------------------------------- rule 4
+@pytest.mark.needs_cjk_trigrams
 def test_rule4_similarity_at_or_above_085_is_weak(session, org_id, actor):
     lead = add_lead(
         session, org_id,
@@ -280,6 +283,7 @@ def test_suggestion_confirm_duplicate_for_weak_containment(session, org_id, acto
     assert result.suggestion == "confirm_duplicate"
 
 
+@pytest.mark.needs_cjk_trigrams
 def test_suggestion_confirm_duplicate_for_weak_similarity(session, org_id, actor):
     add_lead(session, org_id, company_name=LONG_NAME)
     result = detect(session, org_id, company_name=LONG_NAME_TYPO, actor=actor)
