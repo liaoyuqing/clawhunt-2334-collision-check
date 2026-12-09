@@ -1,0 +1,41 @@
+# Reproducible local PostgreSQL 16 + pg_trgm with a CJK-capable locale.
+#
+# The locale matters: pg_trgm builds trigrams from the characters the database
+# ctype treats as word characters, and a plain C locale drops every CJK
+# character (show_trgm('杭州云启') = {}, similarity() = 0). Rule 4 would then
+# silently never match. initdb is therefore run with --locale=C.UTF-8.
+#
+#   docker compose up -d
+#   export TEST_DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:<port>/collision_check'
+#   export PHONE_HASH_SALT='local-salt'
+#   python scripts/preflight_db.py --test   # is the environment supported?
+#   python -m alembic upgrade head
+#   python -m pytest
+#
+# Never reuse the credentials below outside a local development machine.
+services:
+  db:
+    image: postgres:16
+    container_name: collision-check-db
+    environment:
+      POSTGRES_USER: collision
+      POSTGRES_PASSWORD: collision
+      POSTGRES_DB: collision_check
+      POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+      LC_ALL: C.UTF-8
+      LANG: C.UTF-8
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collision -d collision_check"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      # pg_trgm is created here so a fresh volume already has it; alembic also
+      # runs CREATE EXTENSION IF NOT EXISTS, which is idempotent.
+      - ./docker/init-pg-trgm.sh:/docker-entrypoint-initdb.d/10-pg-trgm.sh:ro
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:

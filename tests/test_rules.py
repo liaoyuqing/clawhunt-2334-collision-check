@@ -11,6 +11,8 @@ import uuid
 import pytest
 from datetime import timedelta
 
+from app.normalize import normalize_company_name
+from app.rules import SUBSTRING_MAX_NAME_LEN
 from tests.support import NOW, add_lead, add_user, detect
 
 USCC_A = "DEM9133010MA2AB1X2"
@@ -178,6 +180,53 @@ def test_rule4_candidate_contains_stored_name_is_weak(session, org_id, actor):
         actor=actor,
     )
     assert result.level == "weak"
+    assert result.matched_lead_id == lead.id
+    assert "company_name_containment" in result.matched_rules
+
+
+@pytest.mark.needs_cjk_trigrams
+def test_rule4_containment_only_below_similarity_is_weak(session, org_id, actor):
+    """Containment alone (similarity far below 0.85) must still be a weak hit.
+
+    The candidate is the stored 12-character name plus a long suffix, so the two
+    names are plainly each other's substring while trigram similarity stays well
+    under the threshold. This is the case that a threshold-only reading of rule 4
+    would wrongly report as none.
+    """
+    stored = "杭州云启智造科技有限公司"
+    candidate = "杭州云启智造科技有限公司余杭仓前街道智能制造分公司"
+    lead = add_lead(session, org_id, company_name=stored, is_public_pool=True)
+    result = detect(session, org_id, company_name=candidate, actor=actor)
+
+    assert result.level == "weak", "expected weak, got %r (similarity=%r)" % (
+        result.level,
+        result.similarity,
+    )
+    assert result.matched_lead_id == lead.id
+    assert "company_name_containment" in result.matched_rules
+    assert result.similarity is not None and result.similarity < 0.85, (
+        "the pair must stay below the 0.85 threshold for this to exercise the "
+        "containment branch, measured similarity=%r" % (result.similarity,)
+    )
+
+
+def test_rule4_long_candidate_uses_like_fallback(session, org_id, actor):
+    """A candidate longer than 64 characters must still find a stored name inside it.
+
+    Above SUBSTRING_MAX_NAME_LEN the all-substrings rewrite is skipped, so this
+    can only be found by the literal(candidate).contains(stored) fallback branch.
+    """
+    stored = "宁波恒达新材料科技股份有限公司"
+    candidate = (
+        stored
+        + "北仑区临港工业园第二期高端装备制造与智能物流仓储联合运营中心"
+        + "长江三角洲区域一体化协同发展示范区配套供应链管理服务事业部"
+    )
+    lead = add_lead(session, org_id, company_name=stored, is_public_pool=True)
+    result = detect(session, org_id, company_name=candidate, actor=actor)
+
+    assert len(normalize_company_name(candidate)) > SUBSTRING_MAX_NAME_LEN
+    assert result.level == "weak", "expected weak, got %r" % (result.level,)
     assert result.matched_lead_id == lead.id
     assert "company_name_containment" in result.matched_rules
 

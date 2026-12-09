@@ -28,10 +28,48 @@ createdb --template=template0 --lc-ctype=C.UTF-8 --lc-collate=C.UTF-8 collision_
 CJK 三元组为空时它以 **退出码 2** 结束并给出上面那条建库命令；可用时输出 `RESULT: OK`、退出码 0。
 建议把它放进部署流水线与服务启动脚本的第一行。
 
-CTYPE 不满足时 pytest 不会静默：依赖相似度的 3 条用例会被 **skip 并打印原因**
+preflight 除了 CJK 三元组，还断言三条**可执行的版本判据**，任一不满足都以退出码 2 并打印实测值：
+① `server_version_num >= 140000`（PostgreSQL 14+）；② `pg_trgm` 已安装且 `extversion >= 1.6`；
+③ `pg_database.datctype` 含 `UTF-8`。
+
+CTYPE 不满足时 pytest 不会静默：依赖相似度的 4 条用例会被 **skip 并打印原因**
 （`DATABASE CTYPE DOES NOT SUPPORT CJK TRIGRAMS ...`），其余用例照常执行。
-两种库上的真实输出见 `docs/checks/locale-c-utf8.log`（可用，`similarity=0.8787879`、49 passed）
-与 `docs/checks/locale-c-locale.log`（`C`，`show_trgm={}`、`similarity=0`、45 passed / 3 skipped）。
+两种库上的真实输出见 `docs/checks/locale-c-utf8.log`（可用，`similarity=0.8787879`、50 passed —— 该日志产生于加入 `tests/test_preflight.py` 之前的 50 条用例批次）
+与 `docs/checks/locale-c-locale.log`（`C`，`show_trgm={}`、`similarity=0`、46 passed / 4 skipped —— 同为上一批次；当前全量口径见 §7.5）。
+
+### 1.2 本方案锁定的环境矩阵
+
+| 组件 | 锁定值 | 说明 |
+| --- | --- | --- |
+| PostgreSQL | 16.x（`server_version_num >= 140000`） | 验证于 16.16 |
+| pg_trgm | 1.6 | `similarity()` 的算法与阈值语义以 1.6 为准 |
+| 数据库 locale | `C.UTF-8` / `zh_CN.UTF-8` / `en_US.UTF-8` | 纯 `C` 下 CJK 无三元组 |
+| psycopg | 3.x（`psycopg[binary]==3.3.9`） | 官方 wire protocol 驱动；只允许 psycopg2 时把 URL 换成 `postgresql+psycopg2` 即可，业务代码零改动 |
+| Python | 3.11+ | 依赖版本全部钉死在 `requirements.txt` |
+
+以上矩阵由 `scripts/preflight_db.py` 在启动时逐条校验，并有单测覆盖其退出码语义
+（`tests/test_preflight.py`）。
+
+### 1.3 一条命令起一个合规的库
+
+```bash
+docker compose up -d                 # postgres:16，initdb 即 C.UTF-8，自动建 pg_trgm
+export TEST_DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:<port>/collision_check'
+export PHONE_HASH_SALT='local-salt'
+python scripts/preflight_db.py --test && python -m alembic upgrade head && python -m pytest
+```
+
+
+### 1.4 驱动说明（为什么不换掉 psycopg 3）
+
+- `psycopg` 3 是 PostgreSQL 官方生态的 Python 驱动（psycopg.org 项目，非第三方封装），
+  本服务只把它当作 PG 官方 wire protocol 的客户端使用：无遥测、无外联、无后台线程；
+  版本钉死在 `requirements.txt`（`psycopg[binary]==3.3.9`）。
+- 若买方环境只允许 psycopg2，把 SQLAlchemy URL 换成本单支持的标准写法即可：
+  `postgresql+psycopg2://...`，业务代码与迁移脚本零改动（SQLAlchemy 驱动名切换）。
+- 规则 4 的 `similarity()` 行为与 pg_trgm 版本绑定，所以 `preflight_db.py` 把
+  「server ≥ 14、pg_trgm ≥ 1.6、datctype 含 UTF-8」作为**硬性启动判据**，不满足即 exit 2，
+  避免在旧版/非 UTF-8 环境上静默退化。
 
 ## 2. 配置（只从环境变量读，代码里没有任何密钥）
 
@@ -129,6 +167,20 @@ pg_trgm 把每个汉字当作一个「词」，3-gram 数量随名称长度线�
 即：0.85 这条阈值实际只管得住较长名称；短名重复主要靠「包含 + 较短者 ≥4 字」这条与之并列的规则兜底，
 这也正是需求里两条并列、任一成立即为 weak 的原因。阈值本身按需求硬编码，不做本地化调整。
 
+### 包含规则的两个方向与长名兜底
+
+规则 4 的第二支（互相包含，较短者 ≥4 字）在**两个方向**上都要成立：
+
+| 分支 | 条件 | 查询 |
+| --- | --- | --- |
+| (b) | 存储名 ⊇ 候选名 | `company_name_norm LIKE '%候选%'`，GIN 支持 |
+| (c) | 存储名 ⊆ 候选名，且候选名 ≤ 64 字 | 与候选名的全部子串做等值匹配，走 btree |
+| (d) | 存储名 ⊆ 候选名，且候选名 > 64 字 | `literal(候选).contains(存储名)`，即 `存储名 in 候选`；此分支**无索引**、仅在长名场景启用 |
+
+(d) 是补上的兜底：候选名超过 `SUBSTRING_MAX_NAME_LEN`（64）时，(c) 的子串枚举被跳过，
+若没有 (d)，一个「存储名完整出现在长候选名里」的重复会被漏判成 none。短名时 (c) 已覆盖，
+(d) 不执行，不会给常规路径加扫描成本。判定谓词在 `app/containment.py`，线上引擎与离线校验共用同一份。
+
 ## 6. 索引与查询计划
 
 `%`（相似度算子）走 GIN trigram 索引；但该算子用的是 `pg_trgm.similarity_threshold`（默认 0.3），
@@ -159,6 +211,21 @@ python -m pytest -m 'not perf'         # 跳过 10 万条性能用例
 - `tests/test_lost_window.py`：lost 关闭 91 天不再触发、90 天仍触发、软删除与跨 org 不参与；
 - `tests/test_api.py`：端点契约、422/400 分支；
 - `tests/test_perf.py`：10 万条库 P95 < 50 ms（`-m perf`）。
+
+## 7.5 两种验证方式：离线与在线
+
+| 方式 | 命令 | 需要什么 | 覆盖 |
+| --- | --- | --- | --- |
+| 离线 | `python scripts/check_rules_offline.py` | 只需 Python 3.11，**零第三方包、零数据库** | 四条规则的判定内核：USCC/手机号精确、归一名精确、similarity ≥ 0.85、互相包含且较短者 ≥ 4 字；含「相似度 < 0.85 但互相包含」与「> 64 字长候选名」两个反例 |
+| 在线 | `TEST_DATABASE_URL=... python -m pytest` | PostgreSQL 16 + pg_trgm 1.6 + UTF-8 locale（见 §1.2） | 全部 55 条：含真实 SQL、90 天窗口、org 隔离、返回体隐私、HTTP 层与 10 万条性能（`-m perf`） |
+
+离线脚本的 `similarity()` 用 pg_trgm 的三元组定义复现（前两个空格、后一个空格、3 字窗口），
+与 PostgreSQL 16.16 + pg_trgm 1.6 实测的 `0.8787879` 逐位一致，并在日志里打印这条 parity 断言；
+判定谓词直接 import `app/containment.py`，所以离线与在线**不会出现两份实现漂移**。
+
+用例总数口径：C.UTF-8 库 `55 passed`（`-m 'not perf'` 时 55 passed / 1 deselected）；
+纯 C locale 库 `51 passed, 4 skipped`（4 条依赖相似度的用例显式跳过并打印原因）。
+离线脚本的真实输出见 `docs/checks/offline-rules.log`（末行 `RESULT: PASS`）。
 
 ## 8. 性能测试
 

@@ -20,11 +20,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, text
+from sqlalchemy import ColumnElement, and_, func, literal, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import Settings, load_settings
+from app.containment import containment_hit, containment_needs_like_fallback
 from app.hashing import hash_mobile
 from app.models import Lead
 from app.normalize import normalize_company_name, normalize_uscc
@@ -35,17 +36,14 @@ from app.rules import (
     REASON_NAME_SIMILARITY, REASON_NO_MATCH, REASON_USCC_EXACT,
     RULE_MOBILE_EXACT, RULE_NAME_CONTAINMENT, RULE_NAME_EXACT,
     RULE_NAME_SIMILARITY, RULE_USCC_EXACT,
-    SIMILARITY_THRESHOLD, SUGGEST_BLOCK, SUGGEST_CLAIM_FROM_POOL,
-    SUGGEST_CONFIRM_DUPLICATE,
+    SIMILARITY_THRESHOLD, SUBSTRING_MAX_NAME_LEN, SUGGEST_BLOCK,
+    SUGGEST_CLAIM_FROM_POOL, SUGGEST_CONFIRM_DUPLICATE,
 )
 from app.schemas import CollisionResultOut
 from app.validation import validate_candidate, validate_org_id
 
 # Upper bound of rows fetched per weak-match branch before ranking in Python.
 _WEAK_BRANCH_LIMIT = 20
-# Above this length the all-substrings containment rewrite is skipped (the
-# other containment direction, and similarity, still apply).
-_SUBSTRING_MAX_NAME_LEN = 64
 # pg_trgm's % operator is driven by pg_trgm.similarity_threshold (0.3 by
 # default). At that default a Chinese company name matches thousands of rows
 # which then fail the business threshold, so the index scan is tightened to
@@ -110,7 +108,7 @@ def _first_lead(
 def _weak_candidates(
     session: Session, clause: ColumnElement[bool], norm: str,
 ) -> list[tuple[Lead, float]]:
-    """Collect weak candidates from three index-friendly branches."""
+    """Collect weak candidates from three index-friendly branches plus one fallback."""
     found: dict[uuid.UUID, tuple[Lead, float]] = {}
 
     # (a) trigram similarity >= threshold, served by the GIN index (% operator).
@@ -157,6 +155,26 @@ def _weak_candidates(
         for lead, score in session.execute(stmt).all():
             found.setdefault(lead.id, (lead, float(score)))
 
+    # (d) the candidate is longer than _SUBSTRING_MAX_NAME_LEN, so the all-substrings
+    # rewrite above is skipped. Without this branch a long candidate whose stored
+    # name sits inside it is missed entirely (rule 4 would report none). The
+    # condition literal(norm).contains(stored) is the same as "stored in norm":
+    # it is NOT index backed on company_name_norm, it only runs in this long-name
+    # edge case, which is rare, so the sequential scan is acceptable there.
+    if len(norm) >= MIN_CONTAINMENT_CHARS and containment_needs_like_fallback(norm):
+        sim_d = func.similarity(Lead.company_name_norm, norm)
+        # LIKE '%' || stored_norm || '%' is "stored in candidate". The candidate is
+        # escaped on its (constant) side by replacing \ % _ with a backslash prefix,
+        # because autoescape=True cannot be used when the right-hand side is a column.
+        stmt = (
+            select(Lead, sim_d.label("sim"))
+            .where(clause, literal(norm).contains(Lead.company_name_norm))
+            .order_by(sim_d.desc(), Lead.registered_at.asc())
+            .limit(_WEAK_BRANCH_LIMIT)
+        )
+        for lead, score in session.execute(stmt).all():
+            found.setdefault(lead.id, (lead, float(score)))
+
     ranked = sorted(found.values(), key=lambda item: (-item[1], item[0].registered_at))
     return ranked
 
@@ -164,7 +182,7 @@ def _weak_candidates(
 def _candidate_substrings(norm: str) -> list[str]:
     """Every strictly-shorter substring of norm with at least 4 characters."""
     length = len(norm)
-    if length <= MIN_CONTAINMENT_CHARS or length > _SUBSTRING_MAX_NAME_LEN:
+    if length <= MIN_CONTAINMENT_CHARS or length > SUBSTRING_MAX_NAME_LEN:
         return []
     pieces: set[str] = set()
     for start in range(length):
@@ -194,13 +212,8 @@ def _suggestion(level: str, owner_type: str | None) -> str | None:
 
 
 def _containment_hit(lead: Lead, norm: str) -> bool:
-    other = lead.company_name_norm or ""
-    if not other:
-        return False
-    shorter = min(len(other), len(norm))
-    if shorter < MIN_CONTAINMENT_CHARS:
-        return False
-    return other in norm or norm in other
+    """Rule 4 branch (b) for one row; the predicate lives in app.containment."""
+    return containment_hit(norm, lead.company_name_norm or "")
 
 
 def _reason_code(rules: list[str]) -> str:

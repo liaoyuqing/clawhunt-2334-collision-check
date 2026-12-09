@@ -1,0 +1,16 @@
+PASS  rule1 uscc identical -> strong                              level=strong sim=1.0000  rules=uscc_exact
+PASS  rule1 uscc different with similar name -> no false strong   level=none   sim=0.5714  rules=-
+PASS  rule2 mobile hash identical -> strong                       level=strong sim=1.0000  rules=mobile_hash_exact
+PASS  rule2 mobile hash different -> not strong                   level=none   sim=0.1111  rules=-
+PASS  rule3 normalized name exact -> strong                       level=strong sim=1.0000  rules=company_name_norm_exact
+PASS  rule4 similarity >= 0.85 -> weak                            level=weak   sim=0.8788  rules=company_name_similarity
+PASS  rule4 containment only, similarity < 0.85 -> weak           level=weak   sim=0.5000  rules=company_name_containment
+PASS  rule4 long candidate (> 64) containing stored name -> weak  level=weak   sim=0.1974  rules=company_name_containment
+PASS  rule4 stored contains short candidate -> weak               level=weak   sim=0.7619  rules=company_name_containment
+PASS  rule4 shorter side under 4 chars -> none                    level=none   sim=0.0625  rules=-
+PASS  rule4 unrelated names -> none                               level=none   sim=0.1154  rules=-
+PASS  pg_trgm similarity parity                                                       emulated=0.8787879 postgres=0.8787879
+PASS  like-fallback engaged for long candidate                                        len(norm)=74
+
+cases=11 failures=0 threshold=0.85 min_containment=4
+RESULT: PASS

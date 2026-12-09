@@ -1,21 +1,18 @@
-# python -m pytest -v 的原始终端输出（与 perf_check.py 同一套代码与数据库）
-# 49 passed，退出码 0；其中 tests/test_perf.py 是 10 万条库的 P95 性能用例，
-# 它写出的结构化结果是 docs/checks/perf-pytest.json。
-
+=== C.UTF-8 database ===
 ============================= test session starts ==============================
 platform linux -- Python 3.11.6, pytest-8.4.2, pluggy-1.7.0
-rootdir: /tmp/repo2334
+rootdir: /tmp/r6
 configfile: pyproject.toml
 testpaths: tests
 plugins: anyio-4.16.0
-collected 49 items
+collected 56 items / 1 deselected / 55 selected
 
-tests/test_api.py .....                                                  [ 10%]
-tests/test_input_contract.py .............                               [ 36%]
-tests/test_lost_window.py .......                                        [ 51%]
-tests/test_perf.py .                                                     [ 53%]
+tests/test_api.py .....                                                  [  9%]
+tests/test_input_contract.py .............                               [ 32%]
+tests/test_lost_window.py .......                                        [ 45%]
+tests/test_preflight.py .....                                            [ 54%]
 tests/test_privacy.py ....                                               [ 61%]
-tests/test_rules.py ...................                                  [100%]
+tests/test_rules.py .....................                                [100%]
 
 =============================== warnings summary ===============================
 ../../usr/lib/python3.11/site-packages/fastapi/testclient.py:1
@@ -23,4 +20,28 @@ tests/test_rules.py ...................                                  [100%]
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 49 passed, 1 warning in 8.08s =========================
+================= 55 passed, 1 deselected, 1 warning in 3.12s ==================
+
+=== C locale database ===
+============================= test session starts ==============================
+platform linux -- Python 3.11.6, pytest-8.4.2, pluggy-1.7.0
+rootdir: /tmp/r6
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0
+collected 56 items / 1 deselected / 55 selected
+
+tests/test_api.py .....                                                  [  9%]
+tests/test_input_contract.py .............                               [ 32%]
+tests/test_lost_window.py .......                                        [ 45%]
+tests/test_preflight.py .....                                            [ 54%]
+tests/test_privacy.py .s..                                               [ 61%]
+tests/test_rules.py .......s..s........s.                                [100%]
+
+=============================== warnings summary ===============================
+../../usr/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /usr/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============ 51 passed, 4 skipped, 1 deselected, 1 warning in 2.90s ============

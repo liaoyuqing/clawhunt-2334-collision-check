@@ -13,6 +13,10 @@ SIMILARITY_THRESHOLD = 0.85
 # Rule 4 second branch: mutual containment, shorter side must have >= N chars.
 MIN_CONTAINMENT_CHARS = 4
 
+# Above this candidate length the all-substrings equality rewrite is skipped;
+# the "stored name inside candidate" direction then uses a LIKE fallback.
+SUBSTRING_MAX_NAME_LEN = 64
+
 # A lead in stage 'lost' that was closed more than N days ago is not matched
 # (the company may be reported again).
 LOST_REOPEN_DAYS = 90
