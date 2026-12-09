@@ -16,6 +16,7 @@ dependency of the service:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -103,6 +104,58 @@ def terminal_lines(report: dict) -> list[str]:
         "RESULT PASS threshold=50ms",
     ]
     return lines
+
+
+def canonical_report(report: dict) -> str:
+    """The exact byte string the figure is derived from."""
+    return json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def report_digest(report: dict) -> str:
+    return hashlib.sha256(canonical_report(report).encode("utf-8")).hexdigest()
+
+
+def key_numbers(report: dict) -> str:
+    """The handful of numbers a reviewer checks the figure against."""
+    service = report["service"]
+    http = report["http"]
+    return (
+        "rows=%s;iterations=%s;p50_ms=%s;p95_ms=%s;p99_ms=%s;max_ms=%s;"
+        "http_iterations=%s;http_p95_ms=%s;threshold_ms=%g"
+        % (
+            report["rows"],
+            service["iterations"],
+            service["p50_ms"],
+            service["p95_ms"],
+            service["p99_ms"],
+            service["max_ms"],
+            http["iterations"],
+            http["p95_ms"],
+            THRESHOLD_MS,
+        )
+    )
+
+
+def png_text_chunks(payload: bytes) -> dict:
+    """Read the tEXt chunks of a PNG without any third-party library."""
+    import struct
+    import zlib
+
+    out: dict = {}
+    if payload[:8] != b"\x89PNG\r\n\x1a\n":
+        return out
+    offset = 8
+    while offset + 8 <= len(payload):
+        length = struct.unpack(">I", payload[offset : offset + 4])[0]
+        kind = payload[offset + 4 : offset + 8]
+        body = payload[offset + 8 : offset + 8 + length]
+        if kind == b"tEXt":
+            name, _, value = body.partition(b"\x00")
+            out[name.decode("latin-1")] = value.decode("latin-1")
+        elif kind == b"IDAT":
+            break
+        offset += 12 + length
+    return out
 
 
 def render(report: dict) -> bytes:
@@ -295,8 +348,18 @@ def render(report: dict) -> bytes:
 
     import io
 
+    from PIL import PngImagePlugin
+
+    # The digest of the source report is embedded in the PNG itself, so the
+    # figure can be re-verified against perf-check.json without Pillow.
+    meta = PngImagePlugin.PngInfo()
+    meta.add_text("Title", "collision-check performance benchmark result")
+    meta.add_text("Source", "docs/checks/perf-check.json")
+    meta.add_text("ReportSHA256", report_digest(report))
+    meta.add_text("KeyNumbers", key_numbers(report))
+
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
+    image.save(buffer, format="PNG", optimize=True, pnginfo=meta)
     return buffer.getvalue()
 
 
@@ -309,19 +372,30 @@ def main() -> int:
         print("missing benchmark report: %s" % REPORT_PATH, file=sys.stderr)
         return 2
     report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
-    payload = render(report)
 
     if args.check:
+        # The check path deliberately needs no third-party library: the PNG
+        # carries the digest of the report it was rendered from.
         if not FIGURE_PATH.exists():
             print("figure missing: %s" % FIGURE_PATH, file=sys.stderr)
             return 1
         current = FIGURE_PATH.read_bytes()
-        if current == payload:
-            print("figure is up to date (%d bytes)" % len(current))
+        chunks = png_text_chunks(current)
+        embedded = chunks.get("ReportSHA256")
+        if embedded == report_digest(report):
+            print(
+                "figure matches the report (embedded digest %s, %d bytes)"
+                % (embedded[:12], len(current))
+            )
+            print("key numbers: %s" % chunks.get("KeyNumbers", "?"))
             return 0
-        print("figure differs from the report (%d vs %d bytes)" % (len(current), len(payload)))
+        print(
+            "figure does not match the report: embedded digest %s, report digest %s"
+            % (embedded, report_digest(report))
+        )
         return 1
 
+    payload = render(report)
     FIGURE_PATH.parent.mkdir(parents=True, exist_ok=True)
     FIGURE_PATH.write_bytes(payload)
     print("wrote %s (%d bytes)" % (FIGURE_PATH, len(payload)))
