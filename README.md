@@ -155,10 +155,12 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 **结果截图见 `docs/checks/perf-result.png`。** 这张图由 `scripts/make_perf_figure.py`
 直接读取 `docs/checks/perf-check.json` 渲染而成（`python scripts/make_perf_figure.py` 可重新生成），
 所以图里的每个数字都来自同目录的基准报告，不会与机器可读证据对不上。
+`python scripts/make_perf_figure.py --check` 可离线核对图与报告是否同步：它读取 PNG 内嵌的
+报告 SHA256 与关键数字（不需要绘图库），报告被改动时退出码为 1。
 图的画面自上而下分三块：
 
-1. **终端输出区**：`python scripts/perf_check.py` 的真实 stdout——`rows=100000`、
-   `service` 与 `http` 两行完整 JSON、`postgres 16.16 (Debian 16.16-1.pgdg13+1) pg_trgm 1.6`，
+1. **终端输出区**：`python scripts/perf_check.py --seed` 的真实 stdout——`rows=100000 seeded_now=true seed_seconds=5.5`、
+   `service` 与 `http` 两行完整 JSON、`postgres 16.16 pg_trgm 1.6`，
    末行是 `RESULT PASS threshold=50ms`。
 2. **性能汇总表**：每行一个口径，与上面的 JSON 一一对应。
    - 「库中线索行数 rows」= `rows`：参与匹配的虚构线索条数，验收要求 100000。
@@ -168,14 +170,16 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
    - 「HTTP 端到端调用次数 / P95」= `http.iterations / http.p95_ms`：进程内 HTTP 端点连同框架开销的耗时。
    - 「PostgreSQL / pg_trgm」= `postgres_version` 与 `pg_trgm_version`：实测数据库与扩展版本。
    - 「验收阈值 threshold」= 50 ms：与 `scripts/perf_check.py` 里的判定阈值一致。
-3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50 / P95 / P99 / max
-   与 HTTP P95；红色虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
-   图底部给出结论 `P95 = 16.828 ms < threshold 50 ms → PASS`。
+3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50（5.242 ms）、
+   **服务层 P95（5.905 ms，绿色高亮）**、服务层 P99（6.817 ms）、服务层 max（11.89 ms）
+   与 HTTP P95（10.652 ms）；红色竖向虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
+   图底部给出结论 `P95 = 5.905 ms < threshold 50 ms → PASS`。
 
-截图对应的同值文本证据在 `docs/checks/`：`perf-check.json`（基准报告）、
-`perf-check.txt`（脚本 stdout）、`perf-check-rerun-pg16.txt`（返修时在真实
-PostgreSQL 16.16 + pg_trgm 1.6 实例上重跑的原始终端输出）、`ac-states.log`（逐条 AC 的
-「AC / 状态项 / 期望值 / 实测值 / 证据文件」表）与 `pytest-r2.log`（全量用例输出，36 passed）。
+本次交付的性能证据是**同一次运行**：`docs/checks/perf-check.json`（脚本写出的基准报告）、
+`docs/checks/perf-check.txt`（脚本的原始终端输出）、`docs/checks/perf-pytest.json`（同一次会话里
+pytest 性能用例写出的结构化结果）、`docs/checks/pytest-final.log`（同一次会话的全量用例输出）与
+`docs/checks/ac-states.log`（逐条 AC 的「AC / 状态项 / 期望值 / 实测值 / 证据文件」表），
+数字互为同源。
 
 ## 9. 与依赖工单的对接点
 

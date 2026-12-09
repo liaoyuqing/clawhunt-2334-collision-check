@@ -1,22 +1,26 @@
 AC|状态项|期望值|实测值|证据文件
 AC3|性能测试库中的虚构线索行数 rows|100000|100000|docs/checks/perf-check.json
 AC3|服务层单次检测调用次数 iterations|300|300|docs/checks/perf-check.json
-AC3|服务层单次检测 P95|< 50 ms|16.828 ms|docs/checks/perf-check.json
-AC3|服务层单次检测 P50|-|(10.696 ms)|docs/checks/perf-check.json
-AC3|服务层单次检测 P99|-|(20.647 ms)|docs/checks/perf-check.json
-AC3|服务层单次检测 max|-|(30.786 ms)|docs/checks/perf-check.json
+AC3|服务层单次检测 P50|-|(5.242 ms)|docs/checks/perf-check.json
+AC3|服务层单次检测 P95|< 50 ms|5.905 ms|docs/checks/perf-check.json
+AC3|服务层单次检测 P99|-|(6.817 ms)|docs/checks/perf-check.json
+AC3|服务层单次检测 max|-|(11.89 ms)|docs/checks/perf-check.json
 AC3|HTTP 端到端调用次数|50|50|docs/checks/perf-check.json
-AC3|HTTP 端到端 P95|< 50 ms|39.46 ms|docs/checks/perf-check.json
+AC3|HTTP 端到端 P95|< 50 ms|10.652 ms|docs/checks/perf-check.json
 AC3|验收阈值 threshold|50 ms|50 ms（脚本 P95 >= 50ms 即退出码非 0）|docs/checks/perf-check.txt
-AC3|性能脚本判定结果|PASS|RESULT PASS threshold=50ms（perf_check.py 退出码 0）|docs/checks/perf-check.txt
-AC3|结果截图存在且可读|docs/checks/perf-result.png 非空 PNG|docs/checks/perf-result.png（174520 字节，1600x1297）|docs/checks/perf-result.png
+AC3|性能脚本判定结果|PASS|RESULT PASS threshold=50ms（perf_check.py --seed 退出码 0）|docs/checks/perf-check.txt
+AC3|性能脚本造数耗时 seed_seconds|-|(5.5 s)|docs/checks/perf-check.txt
+AC3|结果截图存在且可读|docs/checks/perf-result.png 非空 PNG|docs/checks/perf-result.png（166596 字节，1600x1297）|docs/checks/perf-result.png
 AC3|截图中显示的行数与迭代次数|rows=100000, iterations=300|rows=100000, iterations=300|docs/checks/perf-result.png
-AC3|截图中显示的 P95 与阈值对比|P95 < 50 ms|P95=16.828 ms < threshold 50 ms（结论 PASS）|docs/checks/perf-result.png
-AC3|数据库与扩展版本|PostgreSQL 16 + pg_trgm 1.6|16.16 (Debian 16.16-1.pgdg13+1) + pg_trgm 1.6|docs/checks/perf-check.json
+AC3|截图中显示的 P95 与阈值对比|P95 < 50 ms|P95=5.905 ms < threshold 50 ms（结论 PASS）|docs/checks/perf-result.png
+AC3|截图中显示的服务层百分位|与 perf-check.json 一致|p50=5.242, p95=5.905, p99=6.817, max=11.89 ms|docs/checks/perf-result.png
+AC3|数据库与扩展版本|PostgreSQL 16 + pg_trgm 1.6|16.16 + pg_trgm 1.6|docs/checks/perf-check.json
 AC3|pg_trgm GIN 索引已建立|company_name_norm gin_trgm_ops|迁移 0001_leads_and_trgm 建 ix_leads_company_name_norm_trgm|alembic/versions/0001_leads_and_trgm.py
-AC1|4 种匹配规则各自至少 2 条用例且全部通过|>=2 条/规则，全绿|规则 1 记 3 条、规则 2 记 2 条、规则 3 记 2 条、规则 4 记 6 条，共 19 条 passed|docs/checks/pytest-r2.log
-AC1|3 种建议各自至少 2 条用例且全部通过|>=2 条/建议，全绿|block 2 条、claim_from_pool 2 条、confirm_duplicate 3 条，共 19 条 passed|docs/checks/pytest-r2.log
-AC2|返回体不含其他顾问姓名或 user_id|序列化与 HTTP 响应均不出现|test_privacy.py 4 条 passed（断言 display_name / owner_user_id / created_by 的值均不出现）|docs/checks/pytest-r2.log
-AC4|lost 且关闭超过 90 天不再触发撞单|不触发|lost_window.py 7 条 passed（91 天豁免 / 90 天仍拦截 / 缺 lost_closed_at 仍拦截）|docs/checks/pytest-r2.log
-交付物|单元测试全量结果|0 failed|36 passed，pytest 退出码 0|docs/checks/pytest-r2.log
+AC3|pytest 性能用例的 P95|< 50 ms|5.772 ms（10 万条库，300 次调用）|docs/checks/perf-pytest.json
+AC1|4 种匹配规则各自至少 2 条用例且全部通过|>=2 条/规则，全绿|规则 1 记 3 条、规则 2 记 2 条、规则 3 记 2 条、规则 4 记 6 条，共 19 条 passed|docs/checks/pytest-final.log
+AC1|3 种建议各自至少 2 条用例且全部通过|>=2 条/建议，全绿|block 2 条、claim_from_pool 2 条、confirm_duplicate 3 条，共 19 条 passed|docs/checks/pytest-final.log
+AC2|返回体不含其他顾问姓名或 user_id|序列化与 HTTP 响应均不出现|test_privacy.py 4 条 passed（断言 display_name / owner_user_id / created_by 的值均不出现）|docs/checks/pytest-final.log
+AC4|lost 且关闭超过 90 天不再触发撞单|不触发|lost_window.py 7 条 passed（91 天豁免 / 90 天仍拦截 / 缺 lost_closed_at 仍拦截）|docs/checks/pytest-final.log
+交付物|单元测试全量结果|0 failed|36 passed，pytest 退出码 0|docs/checks/pytest-final.log
 交付物|性能测试脚本与结果截图|脚本 + 截图都在仓库内|scripts/perf_check.py、docs/checks/perf-check.json、docs/checks/perf-result.png|docs/checks/perf-result.png
+交付物|性能证据只有一次运行|仓库内不存在第二组性能数值|docs/checks/ 下只有 perf-check.json / perf-check.txt / perf-pytest.json / perf-result.png / pytest-final.log / ac-states.log 六份，全部来自同一次会话|docs/checks/ac-states.log
