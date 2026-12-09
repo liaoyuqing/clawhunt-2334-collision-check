@@ -5,9 +5,16 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.normalize import normalize_company_name
+from app.validation import validate_mobile, validate_uscc
+from app.rules import (
+    REASON_MOBILE_EXACT, REASON_NAME_CONTAINMENT, REASON_NAME_EXACT,
+    REASON_NAME_SIMILARITY, REASON_NO_MATCH, REASON_USCC_EXACT,
+)
 
 
 class CollisionCandidateIn(BaseModel):
@@ -23,6 +30,22 @@ class CollisionCandidateIn(BaseModel):
     def _name_has_content(cls, value: str) -> str:
         if not normalize_company_name(value):
             raise ValueError("company_name has no usable characters")
+        return value
+
+    @field_validator("uscc")
+    @classmethod
+    def _uscc_is_valid(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        validate_uscc(value)
+        return value
+
+    @field_validator("contact_mobile")
+    @classmethod
+    def _mobile_is_valid(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        validate_mobile(value)
         return value
 
 
@@ -43,5 +66,14 @@ class CollisionResultOut(BaseModel):
     suggestion: str | None = None
     matched_rules: list[str] = Field(default_factory=list)
     similarity: float | None = None
-    reason: str
+    # The reason is a closed set of identifiers, never free text: the caller
+    # resolves the wording, so no user supplied value can end up in the body.
+    reason: Literal[
+        "uscc_exact",
+        "mobile_hash_exact",
+        "company_name_norm_exact",
+        "name_similarity",
+        "name_containment",
+        "no_match",
+    ]
 

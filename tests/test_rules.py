@@ -11,8 +11,8 @@ from datetime import timedelta
 
 from tests.support import NOW, add_lead, add_user, detect
 
-USCC_A = "DEMO91330100MA2AB1X2"
-USCC_B = "DEMO91330100MA2AB1Y3"
+USCC_A = "DEM9133010MA2AB1X2"
+USCC_B = "DEM9133010MA2AB1Y3"
 
 # 30 characters, one character differs -> pg_trgm similarity 0.8788 (>= 0.85).
 LONG_NAME = "杭州云启智造科技发展集团有限公司未来科技城智能装备制造分公司"
@@ -57,7 +57,7 @@ def test_rule1_uscc_is_case_and_separator_insensitive(session, org_id, actor):
     result = detect(
         session, org_id,
         company_name="苏州金诚供应链管理服务有限公司",
-        uscc="demo91330100ma2ab1y3",
+        uscc="dem9133010ma2ab1y3",
         actor=actor,
     )
     assert result.level == "strong"

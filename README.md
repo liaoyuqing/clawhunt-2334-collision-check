@@ -159,7 +159,7 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 报告 SHA256 与关键数字（不需要绘图库），报告被改动时退出码为 1。
 图的画面自上而下分三块：
 
-1. **终端输出区**：`python scripts/perf_check.py --seed` 的真实 stdout——`rows=100000 seeded_now=true seed_seconds=5.5`、
+1. **终端输出区**：`python scripts/perf_check.py --seed` 的真实 stdout——`rows=100000 seeded_now=true seed_seconds=5.75`、
    `service` 与 `http` 两行完整 JSON、`postgres 16.16 pg_trgm 1.6`，
    末行是 `RESULT PASS threshold=50ms`。
 2. **性能汇总表**：每行一个口径，与上面的 JSON 一一对应。
@@ -170,16 +170,33 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
    - 「HTTP 端到端调用次数 / P95」= `http.iterations / http.p95_ms`：进程内 HTTP 端点连同框架开销的耗时。
    - 「PostgreSQL / pg_trgm」= `postgres_version` 与 `pg_trgm_version`：实测数据库与扩展版本。
    - 「验收阈值 threshold」= 50 ms：与 `scripts/perf_check.py` 里的判定阈值一致。
-3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50（5.242 ms）、
-   **服务层 P95（5.905 ms，绿色高亮）**、服务层 P99（6.817 ms）、服务层 max（11.89 ms）
-   与 HTTP P95（10.652 ms）；红色竖向虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
-   图底部给出结论 `P95 = 5.905 ms < threshold 50 ms → PASS`。
+3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50（5.143 ms）、
+   **服务层 P95（5.869 ms，绿色高亮）**、服务层 P99（6.644 ms）、服务层 max（6.87 ms）
+   与 HTTP P95（10.994 ms）；红色竖向虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
+   图底部给出结论 `P95 = 5.869 ms < threshold 50 ms → PASS`。
 
 本次交付的性能证据是**同一次运行**：`docs/checks/perf-check.json`（脚本写出的基准报告）、
 `docs/checks/perf-check.txt`（脚本的原始终端输出）、`docs/checks/perf-pytest.json`（同一次会话里
 pytest 性能用例写出的结构化结果）、`docs/checks/pytest-final.log`（同一次会话的全量用例输出）与
 `docs/checks/ac-states.log`（逐条 AC 的「AC / 状态项 / 期望值 / 实测值 / 证据文件」表），
 数字互为同源。
+
+### 8.2 入参校验与返回体取值
+
+请求在**发出任何 SQL 之前**就被校验（`app/validation.py`），不合规的请求直接 422，
+不会触达数据库：
+
+| 字段 | 规则 |
+| --- | --- |
+| `org_id` | 必须是 UUID；负数、`None`、自由文本一律拒绝 |
+| `company_name` | 字符串，长度 1..200，且归一化后仍有可用字符 |
+| `uscc` | 去掉分隔符并转大写后，必须正好 18 位，取值范围为 0-9 与 A-HJ-NPQRTUWXY |
+| `contact_mobile` | 只允许数字与可选的前导 +，有效数字 6..20 位 |
+| `contact_mobile_hash` | 64 位小写十六进制 |
+
+返回体的 `reason` 是**受限取值**（`Literal`），只能是 `uscc_exact`、`mobile_hash_exact`、
+`company_name_norm_exact`、`name_similarity`、`name_containment`、`no_match` 之一，
+不含任何自由文本；中文文案由调用方按规则码对照。相应用例见 `tests/test_input_contract.py`。
 
 ## 9. 与依赖工单的对接点
 

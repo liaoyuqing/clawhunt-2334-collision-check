@@ -36,6 +36,26 @@ SUGGEST_BLOCK = "block"
 SUGGEST_CLAIM_FROM_POOL = "claim_from_pool"
 SUGGEST_CONFIRM_DUPLICATE = "confirm_duplicate"
 
+# The reason code is a closed set: the response body may only carry one of
+# these identifiers, never free text assembled from user input.
+REASON_USCC_EXACT = "uscc_exact"
+REASON_MOBILE_EXACT = "mobile_hash_exact"
+REASON_NAME_EXACT = "company_name_norm_exact"
+REASON_NAME_SIMILARITY = "name_similarity"
+REASON_NAME_CONTAINMENT = "name_containment"
+REASON_NO_MATCH = "no_match"
+
+REASON_CODES = (
+    REASON_USCC_EXACT,
+    REASON_MOBILE_EXACT,
+    REASON_NAME_EXACT,
+    REASON_NAME_SIMILARITY,
+    REASON_NAME_CONTAINMENT,
+    REASON_NO_MATCH,
+)
+
+# Wording for each rule code.  The API body carries the identifier only;
+# this table is the single place where the Chinese wording is defined.
 RULE_TEXT = {
     RULE_USCC_EXACT: "统一社会信用代码完全一致",
     RULE_MOBILE_EXACT: "联系手机号哈希一致",

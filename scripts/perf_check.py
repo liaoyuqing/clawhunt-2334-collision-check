@@ -118,7 +118,7 @@ def _candidates(sample_names: list[str], count: int) -> list[CollisionCandidate]
         out.append(
             CollisionCandidate(
                 company_name=name,
-                uscc=f"DEMO{index:014d}",
+                uscc=f"DEM{index:014d}{index % 16:01X}",
                 contact_mobile=f"139{index:08d}" if index % 4 == 0 else None,
             )
         )

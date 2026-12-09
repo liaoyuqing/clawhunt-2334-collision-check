@@ -71,7 +71,7 @@ def demo_lead_rows(
             + rng.choice(_INDUSTRY)
             + rng.choice(_SUFFIX)
         )
-        uscc = f"DEMO{index:08d}{rng.randrange(16 ** 6):06X}"
+        uscc = f"DEM{index:08d}{rng.randrange(16 ** 5):05X}"
         mobile_hash = hash_mobile(f"1{index:010d}", salt)
         owner_id = rng.choice(owner_ids)
         is_public = rng.random() < 0.2

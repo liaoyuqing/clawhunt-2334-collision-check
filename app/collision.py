@@ -31,12 +31,15 @@ from app.normalize import normalize_company_name, normalize_uscc
 from app.rules import (
     LEVEL_NONE, LEVEL_STRONG, LEVEL_WEAK, LOST_REOPEN_DAYS,
     MIN_CONTAINMENT_CHARS, OWNER_OTHER_REP, OWNER_PUBLIC_POOL, OWNER_SELF,
+    REASON_MOBILE_EXACT, REASON_NAME_CONTAINMENT, REASON_NAME_EXACT,
+    REASON_NAME_SIMILARITY, REASON_NO_MATCH, REASON_USCC_EXACT,
     RULE_MOBILE_EXACT, RULE_NAME_CONTAINMENT, RULE_NAME_EXACT,
-    RULE_NAME_SIMILARITY, RULE_TEXT, RULE_USCC_EXACT,
+    RULE_NAME_SIMILARITY, RULE_USCC_EXACT,
     SIMILARITY_THRESHOLD, SUGGEST_BLOCK, SUGGEST_CLAIM_FROM_POOL,
     SUGGEST_CONFIRM_DUPLICATE,
 )
 from app.schemas import CollisionResultOut
+from app.validation import validate_candidate, validate_org_id
 
 # Upper bound of rows fetched per weak-match branch before ranking in Python.
 _WEAK_BRANCH_LIMIT = 20
@@ -200,6 +203,25 @@ def _containment_hit(lead: Lead, norm: str) -> bool:
     return other in norm or norm in other
 
 
+def _reason_code(rules: list[str]) -> str:
+    """Map the matched rules to one reason code from a closed set.
+
+    The response body never carries free text: the caller gets a stable
+    identifier and looks the wording up in the API documentation.
+    """
+    if RULE_USCC_EXACT in rules:
+        return REASON_USCC_EXACT
+    if RULE_MOBILE_EXACT in rules:
+        return REASON_MOBILE_EXACT
+    if RULE_NAME_EXACT in rules:
+        return REASON_NAME_EXACT
+    if RULE_NAME_CONTAINMENT in rules:
+        return REASON_NAME_CONTAINMENT
+    if RULE_NAME_SIMILARITY in rules:
+        return REASON_NAME_SIMILARITY
+    return REASON_NO_MATCH
+
+
 def _build_result(
     lead: Lead,
     level: str,
@@ -210,8 +232,7 @@ def _build_result(
 ) -> CollisionResultOut:
     owner_type = _owner_type(lead, candidate.actor_user_id)
     suggestion = _suggestion(level, owner_type)
-    rule_text = "；".join(RULE_TEXT.get(code, code) for code in rules)
-    reason = f"命中规则：{rule_text}（强度 {level}）"
+    reason = _reason_code(rules)
     return CollisionResultOut(
         is_collision=True,
         level=level,
@@ -236,6 +257,9 @@ def detect_collision(
 ) -> CollisionResultOut:
     """Detect whether candidate is already reported inside org_id."""
     settings = settings or load_settings()
+    # Input contract first: a malformed request must never reach the database.
+    org_id = validate_org_id(org_id)
+    validate_candidate(candidate)
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
@@ -281,6 +305,6 @@ def detect_collision(
     return CollisionResultOut(
         is_collision=False,
         level=LEVEL_NONE,
-        reason="同一组织内未命中任何撞单规则",
+        reason=REASON_NO_MATCH,
     )
 

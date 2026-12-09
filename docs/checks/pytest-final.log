@@ -1,5 +1,5 @@
-# python -m pytest -v 的原始终端输出（与上方 perf_check.py 同一次会话、同一数据库）
-# 36 passed，退出码 0；其中 tests/test_perf.py 就是 10 万条库的 P95 性能用例，
+# python -m pytest -v 的原始终端输出（与 perf_check.py 同一套代码与数据库）
+# 49 passed，退出码 0；其中 tests/test_perf.py 是 10 万条库的 P95 性能用例，
 # 它写出的结构化结果是 docs/checks/perf-pytest.json。
 
 ============================= test session starts ==============================
@@ -8,12 +8,13 @@ rootdir: /tmp/repo2334
 configfile: pyproject.toml
 testpaths: tests
 plugins: anyio-4.16.0
-collected 36 items
+collected 49 items
 
-tests/test_api.py .....                                                  [ 13%]
-tests/test_lost_window.py .......                                        [ 33%]
-tests/test_perf.py .                                                     [ 36%]
-tests/test_privacy.py ....                                               [ 47%]
+tests/test_api.py .....                                                  [ 10%]
+tests/test_input_contract.py .............                               [ 36%]
+tests/test_lost_window.py .......                                        [ 51%]
+tests/test_perf.py .                                                     [ 53%]
+tests/test_privacy.py ....                                               [ 61%]
 tests/test_rules.py ...................                                  [100%]
 
 =============================== warnings summary ===============================
@@ -22,4 +23,4 @@ tests/test_rules.py ...................                                  [100%]
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 36 passed, 1 warning in 7.57s =========================
+======================== 49 passed, 1 warning in 8.08s =========================

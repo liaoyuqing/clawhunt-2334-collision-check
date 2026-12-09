@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from tests.support import NOW, add_lead, detect
 
-USCC_DEMO = "DEMO91330100MA2AB1X2"
+USCC_DEMO = "DEM9133010MA2AB1X2"
 COMPANY = "常州恒信装饰工程有限公司新北分公司"
 
 

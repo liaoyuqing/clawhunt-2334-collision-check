@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.collision import CollisionCandidate, detect_collision
 from app.db import get_db
 from app.schemas import CollisionCandidateIn, CollisionResultOut
+from app.validation import CandidateError
 
 router = APIRouter(prefix="/api/v1", tags=["collision"])
 
@@ -45,6 +46,6 @@ def create_collision_check(
     )
     try:
         return detect_collision(session, org_id, candidate)
-    except ValueError as exc:
+    except (CandidateError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

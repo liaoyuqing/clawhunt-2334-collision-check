@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from tests.support import add_lead, add_user
 
-USCC_DEMO = "DEMO91330100MA2AB1X2"
+USCC_DEMO = "DEM9133010MA2AB1X2"
 
 
 def _client() -> TestClient:

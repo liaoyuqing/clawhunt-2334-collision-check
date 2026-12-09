@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from tests.support import add_lead, add_user, detect
 
-USCC_DEMO = "DEMO91330100MA2AB1X2"
+USCC_DEMO = "DEM9133010MA2AB1X2"
 
 FORBIDDEN_KEYS = {
     "owner_user_id", "owner_id", "owner_name", "created_by", "created_by_name",

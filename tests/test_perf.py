@@ -36,7 +36,7 @@ def _candidates(sample_names: list[str], count: int) -> list[CollisionCandidate]
         out.append(
             CollisionCandidate(
                 company_name=name,
-                uscc=f"DEMO{index:014d}",
+                uscc=f"DEM{index:014d}{index % 16:01X}",
                 actor_user_id=None,
             )
         )
