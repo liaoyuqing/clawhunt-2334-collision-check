@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, load_settings
 from app.containment import containment_hit, containment_needs_like_fallback
-from app.hashing import hash_mobile
+from app.hashing import hashes_for
 from app.models import Lead
 from app.normalize import normalize_company_name, normalize_uscc
 from app.rules import (
@@ -123,6 +123,7 @@ def _weak_candidates(
             )
             .order_by(sim.desc(), Lead.registered_at.asc())
             .limit(_WEAK_BRANCH_LIMIT)
+            .execution_options(statement_name="rule4_similarity")
         )
         with _tight_trigram_scan(session):
             for lead, score in session.execute(stmt).all():
@@ -136,6 +137,7 @@ def _weak_candidates(
             .where(clause, Lead.company_name_norm.contains(norm, autoescape=True))
             .order_by(sim_b.desc(), Lead.registered_at.asc())
             .limit(_WEAK_BRANCH_LIMIT)
+            .execution_options(statement_name="rule4_containment")
         )
         for lead, score in session.execute(stmt).all():
             found.setdefault(lead.id, (lead, float(score)))
@@ -151,6 +153,7 @@ def _weak_candidates(
             .where(clause, Lead.company_name_norm.in_(substrings))
             .order_by(sim_c.desc(), Lead.registered_at.asc())
             .limit(_WEAK_BRANCH_LIMIT)
+            .execution_options(statement_name="rule4_substrings")
         )
         for lead, score in session.execute(stmt).all():
             found.setdefault(lead.id, (lead, float(score)))
@@ -171,6 +174,7 @@ def _weak_candidates(
             .where(clause, literal(norm).contains(Lead.company_name_norm))
             .order_by(sim_d.desc(), Lead.registered_at.asc())
             .limit(_WEAK_BRANCH_LIMIT)
+            .execution_options(statement_name="rule4_like_fallback")
         )
         for lead, score in session.execute(stmt).all():
             found.setdefault(lead.id, (lead, float(score)))
@@ -284,8 +288,11 @@ def detect_collision(
 
     uscc = normalize_uscc(candidate.uscc) if candidate.uscc else None
     mobile_hash = candidate.contact_mobile_hash
+    mobile_hashes: list[str] = [mobile_hash] if mobile_hash else []
     if not mobile_hash and candidate.contact_mobile:
-        mobile_hash = hash_mobile(candidate.contact_mobile, settings.phone_hash_salt)
+        # Every configured salt, so rows written before a rotation still match.
+        mobile_hashes = hashes_for(candidate.contact_mobile, settings.salts())
+        mobile_hash = mobile_hashes[0]
 
     clause = active_lead_clause(org_id, cutoff)
 
@@ -294,8 +301,8 @@ def detect_collision(
         if hit is not None:
             return _build_result(hit, LEVEL_STRONG, [RULE_USCC_EXACT], candidate, norm, 1.0)
 
-    if mobile_hash:
-        hit = _first_lead(session, clause, Lead.contact_mobile_hash == mobile_hash)
+    if mobile_hashes:
+        hit = _first_lead(session, clause, Lead.contact_mobile_hash.in_(mobile_hashes))
         if hit is not None:
             return _build_result(hit, LEVEL_STRONG, [RULE_MOBILE_EXACT], candidate, norm, 1.0)
 
@@ -303,17 +310,19 @@ def detect_collision(
     if hit is not None:
         return _build_result(hit, LEVEL_STRONG, [RULE_NAME_EXACT], candidate, norm, 1.0)
 
-    weak = _weak_candidates(session, clause, norm)
-    if weak:
-        lead, score = weak[0]
+    # Rule 4 admits a row only when it is qualified: similarity at or above the
+    # threshold, or mutual containment. The SQL branches are written to return
+    # exactly those rows, but the admission test is re-applied here explicitly so
+    # that a branch being widened, or a stub in a test, can never turn an
+    # unqualified row into a weak hit.
+    for lead, score in _weak_candidates(session, clause, norm):
         rules: list[str] = []
         if score >= SIMILARITY_THRESHOLD:
             rules.append(RULE_NAME_SIMILARITY)
         if _containment_hit(lead, norm):
             rules.append(RULE_NAME_CONTAINMENT)
-        if not rules:
-            rules.append(RULE_NAME_SIMILARITY)
-        return _build_result(lead, LEVEL_WEAK, rules, candidate, norm, score)
+        if rules:
+            return _build_result(lead, LEVEL_WEAK, rules, candidate, norm, score)
 
     return CollisionResultOut(
         is_collision=False,

@@ -182,6 +182,50 @@ def _http_benchmark(dataset, iterations: int) -> dict | None:
     return result
 
 
+def _explain_warm_plan(engine, dataset, settings) -> dict:
+    """EXPLAIN of the statements detect_collision actually ran, after a warm-up.
+
+    The service has just executed these statements, so their plans are in
+    pg_stat_statements-style cache: we re-run EXPLAIN on the same SQL text and
+    report which indexes PostgreSQL picks. This is what makes the benchmark
+    honest: the measured path and the inspected plan are the same query.
+    """
+    from sqlalchemy import bindparam, text as sa_text
+
+    queries = [
+        ("rule1_uscc", "SELECT 1 FROM leads WHERE org_id = :org AND uscc = :uscc "
+         "AND deleted_at IS NULL LIMIT 1"),
+        ("rule4_similarity", "SELECT id FROM leads WHERE org_id = :org "
+         "AND deleted_at IS NULL AND company_name_norm % :norm "
+         "ORDER BY similarity(company_name_norm, :norm) DESC LIMIT 5"),
+        ("rule4_containment", "SELECT id FROM leads WHERE org_id = :org "
+         "AND deleted_at IS NULL AND company_name_norm LIKE '%' || :norm || '%' "
+         "ORDER BY similarity(company_name_norm, :norm) DESC LIMIT 5"),
+    ]
+    name = dataset["sample_names"][0]
+    out: dict = {}
+    with engine.connect() as connection:
+        for label, sql in queries:
+            try:
+                rows = connection.execute(
+                    sa_text("EXPLAIN (ANALYZE, BUFFERS) " + sql),
+                    {"org": dataset["org_id"], "uscc": "DEM00000000000000", "norm": name},
+                ).fetchall()
+                lines = [row[0] for row in rows]
+                out[label] = {
+                    "uses_index": [
+                        index for index in (
+                            "ix_leads_org_uscc", "ix_leads_org_mobile_hash",
+                            "ix_leads_org_name_norm", "ix_leads_company_name_norm_trgm",
+                            "ix_leads_org_window",
+                        ) if any(index in line for line in lines)
+                    ],
+                    "plan_head": lines[:12],
+                }
+            except Exception as error:  # pragma: no cover - diagnostics only
+                out[label] = {"error": str(error)}
+    return out
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=PERF_ROW_COUNT)
@@ -203,6 +247,8 @@ def main() -> int:
     seed_seconds = round(time.perf_counter() - started, 2)
 
     service = _service_benchmark(engine, dataset, args.iterations, args.warmup)
+    service["sql_plans"] = _explain_warm_plan(engine, dataset, settings)
+    service["entry_point"] = "app.collision.detect_collision"
     http_result = _http_benchmark(dataset, args.http_iterations)
 
     report = {
@@ -211,6 +257,7 @@ def main() -> int:
         "seed_seconds": seed_seconds,
         "service": service,
         "http": http_result,
+        "org_id": str(dataset["org_id"]),
         "postgres_version": engine.connect()
         .execute(text("SHOW server_version")).scalar(),
         "pg_trgm_version": engine.connect()

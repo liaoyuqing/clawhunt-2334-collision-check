@@ -76,11 +76,28 @@ python scripts/preflight_db.py --test && python -m alembic upgrade head && pytho
 | 变量 | 必填 | 说明 |
 | --- | --- | --- |
 | `DATABASE_URL` | 是 | SQLAlchemy URL，例如 `postgresql+psycopg://user:password@db-host:5432/collision_check` |
-| `PHONE_HASH_SALT` | 是 | 手机号哈希用的盐；上线后不可更换，否则历史哈希全部失配 |
+| `PHONE_HASH_SALT` | 是 | 手机号哈希用的盐。**缺失时进程拒绝启动**（`ConfigError` → 退出码 78 = `EX_CONFIG`），代码里没有任何默认值 |
+| `PHONE_HASH_SALT_PREVIOUS` | 否 | 轮换期用的旧盐；设置后读侧新旧两代哈希都命中，写侧始终用新盐 |
 | `ALEMBIC_DATABASE_URL` | 否 | 仅迁移时可覆盖 `DATABASE_URL` |
 | `TEST_DATABASE_URL` | 测试时 | pytest 用的库，必须已可连接 |
 
 参考 `.env.example`；`.env` 已被 `.gitignore` 忽略。
+
+### 2.1 盐轮换（新旧双写过渡）
+
+盐缺失是**硬失败**：`app/config.py` 的 `load_settings()` 不提供默认值，`app/main.py` 在导入时调用它，
+缺盐直接 `SystemExit(78)`，服务不会带着空盐起来（空盐会把哈希空间打散，历史行全部失配）。
+轮换四步走，全程不停机：
+
+| 步骤 | 动作 | 读侧 | 写侧 |
+| --- | --- | --- | --- |
+| 1 | 部署新版本，`PHONE_HASH_SALT`=<新>、`PHONE_HASH_SALT_PREVIOUS`=<旧> | 新旧盐都算，两代哈希都能命中 | 一律用新盐 |
+| 2 | 后台分批重算历史行的 `contact_mobile_hash`：旧盐换成新盐 | 同上 | 同上 |
+| 3 | 校验覆盖率：用旧盐算出的哈希在表中应为 0 行 | 同上 | 同上 |
+| 4 | 去掉 `PHONE_HASH_SALT_PREVIOUS`，旧盐作废 | 只认新盐 | 新盐 |
+
+读侧实现：`hashes_for(mobile, settings.salts())` 返回两代摘要，查询条件是
+`contact_mobile_hash IN (...)`，所以过渡期两代哈希都能匹配（见 `tests/test_salt.py`）。
 
 ## 3. 初始化数据库
 
@@ -167,6 +184,12 @@ pg_trgm 把每个汉字当作一个「词」，3-gram 数量随名称长度线�
 即：0.85 这条阈值实际只管得住较长名称；短名重复主要靠「包含 + 较短者 ≥4 字」这条与之并列的规则兜底，
 这也正是需求里两条并列、任一成立即为 weak 的原因。阈值本身按需求硬编码，不做本地化调整。
 
+### 规则四的准入校验
+
+`_weak_candidates()` 走索引收集候选，但**是否判 weak 由 `detect_collision` 显式复核**：对每个候选计算
+`similarity >= SIMILARITY_THRESHOLD`（0.85）或「互相包含且较短一侧 ≥ 4 字」，两者都不成立就跳过该候选，
+全部不合格则返回 `level=none`、`rules=[]`。这样即使某个分支被放宽、或被测试替换，
+不合格的行也不可能变成 weak 命中（`tests/test_rule4_admission.py` 用桩候选验证）。
 ### 包含规则的两个方向与长名兜底
 
 规则 4 的第二支（互相包含，较短者 ≥4 字）在**两个方向**上都要成立：
@@ -216,15 +239,16 @@ python -m pytest -m 'not perf'         # 跳过 10 万条性能用例
 
 | 方式 | 命令 | 需要什么 | 覆盖 |
 | --- | --- | --- | --- |
-| ① 裸跑 pytest | `pip install -r requirements.txt && python -m pytest` | 不需要数据库 | 19 passed, 51 skipped（19 = 11 条冻结夹具 + 2 条 parity/兜底 + 1 条脚本自身 + 5 条 preflight），exit 0 |
+| ① 裸跑 pytest | `pip install -r requirements.txt && python -m pytest` | 不需要数据库 | 24 passed, 53 skipped（24 = 11 条冻结夹具 + 8 条配置/一致性/脚本退出码用例 + 5 条 preflight），exit 0 |
 | ② 离线规则校验 | `python scripts/check_rules_offline.py` | 只需 Python 3.11，零第三方包、零数据库 | 四条规则判定内核 11 例 + parity + 兜底断言，末行 `RESULT: PASS`，exit 0/1 |
-| ③ 在线全量 | `TEST_DATABASE_URL=... python -m pytest` | PostgreSQL 16 + pg_trgm 1.6 + UTF-8 ctype（见 §1.2） | 69 passed（C.UTF-8）/ 65 passed, 4 skipped（C locale）；含真实 SQL、90 天窗口、org 隔离、隐私、HTTP 与 `-m perf` |
+| ③ 在线全量 | `TEST_DATABASE_URL=... python -m pytest` | PostgreSQL 16 + pg_trgm 1.6 + UTF-8 ctype（见 §1.2） | 76 passed（C.UTF-8）/ 72 passed, 4 skipped（C locale）；含真实 SQL、90 天窗口、org 隔离、隐私、HTTP 与 `-m perf` |
 
 未设置 `TEST_DATABASE_URL` 时 `tests/conftest.py` 不再抛异常，而是给需要数据库的模块打 skip 并打印原因，
-所以`pip install` 之后第一条能跑通的命令就是 `python -m pytest`，退出码 0；
+所以 `pip install` 之后第一条能跑通的命令就是 `python -m pytest`，退出码 0；
 离线脚本的 `similarity()` 用 pg_trgm 三元组定义复现，与 PostgreSQL 16.16 + pg_trgm 1.6 实测的 `0.8787879` 逐位一致。
 判定谓词直接 import `app/containment.py`，离线与在线不会出现两份实现漂移。
 
+`tests/test_rules_offline.py` 的用例与 `scripts/check_rules_offline.py` 共用同一份冻结夹具，数字恒等。
 证据：`docs/checks/pytest-nodb.log`（裸跑）、`docs/checks/offline-rules.log`、`docs/checks/pytest-final.log`（两种库）。
 
 ## 8. 性能测试
@@ -237,7 +261,9 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 ```
 
 脚本先 COPY 10 万行，再 `VACUUM (ANALYZE)`（COPY 后没有统计信息，规划器会误判成顺序扫描），
-然后测 300 次服务调用与 50 次 HTTP 调用，写 `docs/checks/perf-check.json`，P95 ≥ 50 ms 时退出码非 0。
+然后**直接调用生产入口 `detect_collision(session, org_id=..., candidate=...)`**（org 与 10 万条数据同一个），
+测 300 次服务调用与 50 次 HTTP 调用；随后对同一条 SQL 跑 `EXPLAIN (ANALYZE, BUFFERS)`，
+把命中的索引写进 JSON 的 `service.sql_plans`。写 `docs/checks/perf-check.json`，P95 ≥ 50 ms 时退出码非 0。
 实测结果见 `docs/checks/`。
 
 ### 8.1 性能结果截图
@@ -249,9 +275,8 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
 报告 SHA256 与关键数字（不需要绘图库），报告被改动时退出码为 1。
 图的画面自上而下分三块：
 
-1. **终端输出区**：`python scripts/perf_check.py --seed` 的真实 stdout——`rows=100000 seeded_now=true seed_seconds=5.75`、
-   `service` 与 `http` 两行完整 JSON、`postgres 16.16 pg_trgm 1.6`，
-   末行是 `RESULT PASS threshold=50ms`。
+1. **终端输出区**：`python scripts/perf_check.py --seed` 的真实 stdout——`rows=100000 seeded_now=true seed_seconds=3.87`、
+   `service` 与 `http` 两行 JSON、`postgres 16.16 pg_trgm 1.6`，末行是 `RESULT PASS threshold=50ms`。
 2. **性能汇总表**：每行一个口径，与上面的 JSON 一一对应。
    - 「库中线索行数 rows」= `rows`：参与匹配的虚构线索条数，验收要求 100000。
    - 「服务层调用次数 iterations」= `service.iterations`：服务层 `detect_collision()` 的调用次数，验收要求 300 次。
@@ -260,16 +285,17 @@ python scripts/perf_check.py             # 复用库里已有的 10 万条
    - 「HTTP 端到端调用次数 / P95」= `http.iterations / http.p95_ms`：进程内 HTTP 端点连同框架开销的耗时。
    - 「PostgreSQL / pg_trgm」= `postgres_version` 与 `pg_trgm_version`：实测数据库与扩展版本。
    - 「验收阈值 threshold」= 50 ms：与 `scripts/perf_check.py` 里的判定阈值一致。
-3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50（5.143 ms）、
-   **服务层 P95（5.869 ms，绿色高亮）**、服务层 P99（6.644 ms）、服务层 max（6.87 ms）
-   与 HTTP P95（10.994 ms）；红色竖向虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
-   图底部给出结论 `P95 = 5.869 ms < threshold 50 ms → PASS`。
+   - 「EXPLAIN 实际命中的索引」= `service.sql_plans[*].uses_index`：规则一走 `ix_leads_org_uscc`，
+     规则四的相似度与包含两支都走 `ix_leads_company_name_norm_trgm`（GIN），即压测跑的就是真实路径。
+   - 「压测入口」= `service.entry_point`，值为 `app.collision.detect_collision`。
+3. **P95 与 50 ms 阈值对比条形图**：横轴是单次检测耗时（ms），五条分别为服务层 P50（4.566 ms）、
+   **服务层 P95（5.394 ms，绿色高亮）**、服务层 P99（6.189 ms）、服务层 max（6.621 ms）
+   与 HTTP P95（10.53 ms）；红色竖向虚线是 50 ms 验收阈值。服务层 P95 的条明显短于红线，
+   图底部给出结论 `P95 = 5.394 ms < threshold 50 ms → PASS`。
 
-本次交付的性能证据是**同一次运行**：`docs/checks/perf-check.json`（脚本写出的基准报告）、
-`docs/checks/perf-check.txt`（脚本的原始终端输出）、`docs/checks/perf-pytest.json`（同一次会话里
-pytest 性能用例写出的结构化结果）、`docs/checks/pytest-final.log`（同一次会话的全量用例输出）与
-`docs/checks/ac-states.log`（逐条 AC 的「AC / 状态项 / 期望值 / 实测值 / 证据文件」表），
-数字互为同源。
+性能证据：`docs/checks/perf-check.json`（脚本写出的基准报告）、`docs/checks/perf-check.txt`
+（同一次运行的终端输出）、`docs/checks/perf-pytest.json`（pytest 性能用例的结构化结果）与
+`docs/checks/ac-states.log`（逐条 AC 的「AC / 状态项 / 期望值 / 实测值 / 证据文件」表）。
 
 **测量拓扑**：这一组数值（`perf-check.json` 与截图）是在**数据库与应用/压测进程同宿主**的环境下取得的，
 走环回连接（RTT < 1 ms），衡量的是服务自身的处理开销。把同一个用例从异地经公网隧道复跑，

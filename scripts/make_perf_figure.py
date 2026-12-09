@@ -84,6 +84,17 @@ def wrap_monospace(value: str, limit: int) -> list[str]:
     return out
 
 
+def service_line(report: dict) -> str:
+    """The service summary exactly as perf_check.py prints it (plans excluded)."""
+    service = report["service"]
+    shown = {
+        key: service[key]
+        for key in ("n", "p50_ms", "p95_ms", "p99_ms", "max_ms", "rows", "iterations", "by_level")
+        if key in service
+    }
+    return "service  " + json.dumps(shown, ensure_ascii=False)
+
+
 def terminal_lines(report: dict) -> list[str]:
     """The exact stdout shape of scripts/perf_check.py, rebuilt from the report."""
     service = report["service"]
@@ -96,7 +107,7 @@ def terminal_lines(report: dict) -> list[str]:
             str(report["seeded_now"]).lower(),
             report["seed_seconds"],
         ),
-        "service  " + json.dumps(service, ensure_ascii=False),
+        service_line(report),
         "http     " + json.dumps(http, ensure_ascii=False),
         "postgres %s pg_trgm %s"
         % (report["postgres_version"], report["pg_trgm_version"]),
@@ -182,7 +193,7 @@ def render(report: dict) -> bytes:
     term_top = 152
     term_h = 34 + len(term_wrapped) * 25 + 22
     table_top = term_top + term_h + 34
-    table_rows = 6
+    table_rows = 8
     table_h = 52 + table_rows * 40 + 14
     chart_top = table_top + table_h + 34
     chart_h = 356
@@ -272,6 +283,17 @@ def render(report: dict) -> bytes:
         ("PostgreSQL / pg_trgm", "%s / %s" % (report["postgres_version"], report["pg_trgm_version"])),
         ("验收阈值 threshold", "%g ms（P95 必须小于它）" % THRESHOLD_MS),
     ]
+    plans = service.get("sql_plans") or {}
+    if plans:
+        used = sorted(
+            {
+                index
+                for entry in plans.values()
+                for index in (entry.get("uses_index") or [])
+            }
+        )
+        columns.append(("EXPLAIN 实际命中的索引", ", ".join(used) or "sequential scan"))
+        columns.append(("压测入口", str(service.get("entry_point", ""))))
     ry = table_top + 56
     for index, (label, value) in enumerate(columns):
         if index % 2 == 0:

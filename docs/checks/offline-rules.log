@@ -1,3 +1,5 @@
+# python scripts/check_rules_offline.py (exit code 0)
+
 PASS  rule1 uscc identical -> strong                              level=strong sim=1.0000  rules=uscc_exact
 PASS  rule1 uscc different with similar name -> no false strong   level=none   sim=0.5714  rules=-
 PASS  rule2 mobile hash identical -> strong                       level=strong sim=1.0000  rules=mobile_hash_exact

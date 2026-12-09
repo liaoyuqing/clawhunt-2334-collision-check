@@ -1,47 +1,106 @@
 {
   "rows": 100000,
   "seeded_now": true,
-  "seed_seconds": 5.75,
+  "seed_seconds": 3.87,
   "service": {
     "n": 300,
-    "p50_ms": 5.143,
-    "p95_ms": 5.869,
-    "p99_ms": 6.644,
-    "max_ms": 6.87,
+    "p50_ms": 4.566,
+    "p95_ms": 5.394,
+    "p99_ms": 6.189,
+    "max_ms": 6.621,
     "rows": 100000,
     "iterations": 300,
     "by_level": {
       "strong": {
         "n": 94,
-        "p50_ms": 1.192,
-        "p95_ms": 1.66,
-        "p99_ms": 1.766,
-        "max_ms": 1.766
+        "p50_ms": 1.156,
+        "p95_ms": 1.749,
+        "p99_ms": 2.275,
+        "max_ms": 2.275
       },
       "weak": {
-        "n": 93,
-        "p50_ms": 5.133,
-        "p95_ms": 5.836,
-        "p99_ms": 5.96,
-        "max_ms": 5.96
+        "n": 96,
+        "p50_ms": 4.539,
+        "p95_ms": 5.517,
+        "p99_ms": 5.723,
+        "max_ms": 5.723
       },
       "none": {
-        "n": 113,
-        "p50_ms": 5.418,
-        "p95_ms": 6.392,
-        "p99_ms": 6.757,
-        "max_ms": 6.87
+        "n": 110,
+        "p50_ms": 4.786,
+        "p95_ms": 5.595,
+        "p99_ms": 6.519,
+        "max_ms": 6.621
       }
-    }
+    },
+    "sql_plans": {
+      "rule1_uscc": {
+        "uses_index": [
+          "ix_leads_org_uscc"
+        ],
+        "plan_head": [
+          "Limit  (cost=0.42..8.44 rows=1 width=4) (actual time=0.010..0.010 rows=0 loops=1)",
+          "  Buffers: shared hit=3",
+          "  ->  Index Only Scan using ix_leads_org_uscc on leads  (cost=0.42..8.44 rows=1 width=4) (actual time=0.009..0.009 rows=0 loops=1)",
+          "        Index Cond: ((org_id = 'eb4af1b0-88b6-4037-bf40-a0cb7a813f02'::uuid) AND (uscc = 'DEM00000000000000'::text))",
+          "        Heap Fetches: 0",
+          "        Buffers: shared hit=3",
+          "Planning:",
+          "  Buffers: shared hit=1",
+          "Planning Time: 0.058 ms",
+          "Execution Time: 0.024 ms"
+        ]
+      },
+      "rule4_similarity": {
+        "uses_index": [
+          "ix_leads_company_name_norm_trgm"
+        ],
+        "plan_head": [
+          "Limit  (cost=3514.46..3514.47 rows=5 width=20) (actual time=93.340..93.342 rows=5 loops=1)",
+          "  Buffers: shared hit=3956",
+          "  ->  Sort  (cost=3514.46..3519.51 rows=2020 width=20) (actual time=93.339..93.340 rows=5 loops=1)",
+          "        Sort Key: (similarity((company_name_norm)::text, '常州华诚装饰股份有限公司'::text)) DESC",
+          "        Sort Method: top-N heapsort  Memory: 25kB",
+          "        Buffers: shared hit=3956",
+          "        ->  Bitmap Heap Scan on leads  (cost=127.80..3480.91 rows=2020 width=20) (actual time=6.179..93.116 rows=1926 loops=1)",
+          "              Recheck Cond: (((company_name_norm)::text % '常州华诚装饰股份有限公司'::text) AND (deleted_at IS NULL))",
+          "              Rows Removed by Index Recheck: 24379",
+          "              Filter: (org_id = 'eb4af1b0-88b6-4037-bf40-a0cb7a813f02'::uuid)",
+          "              Heap Blocks: exact=3844",
+          "              Buffers: shared hit=3956"
+        ]
+      },
+      "rule4_containment": {
+        "uses_index": [
+          "ix_leads_company_name_norm_trgm"
+        ],
+        "plan_head": [
+          "Limit  (cost=129.97..129.98 rows=5 width=20) (actual time=0.659..0.660 rows=2 loops=1)",
+          "  Buffers: shared hit=87",
+          "  ->  Sort  (cost=129.97..129.99 rows=10 width=20) (actual time=0.659..0.659 rows=2 loops=1)",
+          "        Sort Key: (similarity((company_name_norm)::text, '常州华诚装饰股份有限公司'::text)) DESC",
+          "        Sort Method: quicksort  Memory: 25kB",
+          "        Buffers: shared hit=87",
+          "        ->  Bitmap Heap Scan on leads  (cost=91.15..129.80 rows=10 width=20) (actual time=0.651..0.656 rows=2 loops=1)",
+          "              Recheck Cond: (((company_name_norm)::text ~~ '%常州华诚装饰股份有限公司%'::text) AND (deleted_at IS NULL))",
+          "              Filter: (org_id = 'eb4af1b0-88b6-4037-bf40-a0cb7a813f02'::uuid)",
+          "              Heap Blocks: exact=2",
+          "              Buffers: shared hit=87",
+          "              ->  Bitmap Index Scan on ix_leads_company_name_norm_trgm  (cost=0.00..91.15 rows=10 width=0) (actual time=0.641..0.641 rows=2 loops=1)"
+        ]
+      }
+    },
+    "entry_point": "app.collision.detect_collision"
   },
   "http": {
     "n": 50,
-    "p50_ms": 9.112,
-    "p95_ms": 10.994,
-    "p99_ms": 14.893,
-    "max_ms": 14.893,
+    "p50_ms": 8.722,
+    "p95_ms": 10.53,
+    "p99_ms": 13.706,
+    "max_ms": 13.706,
     "iterations": 50
   },
+  "org_id": "eb4af1b0-88b6-4037-bf40-a0cb7a813f02",
   "postgres_version": "16.16",
   "pg_trgm_version": "1.6"
 }

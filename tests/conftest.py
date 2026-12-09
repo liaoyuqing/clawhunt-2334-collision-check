@@ -35,9 +35,10 @@ requires_database = pytest.mark.skipif(
     reason=NO_DATABASE_REASON,
 )
 
+# The repo-root conftest.py already installed a test salt and a DATABASE_URL
+# placeholder before this file ran; TEST_DATABASE_URL still selects the database.
 if TEST_DATABASE_URL:
-    os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
-os.environ.setdefault("PHONE_HASH_SALT", "pytest-salt-2334")
+    os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
