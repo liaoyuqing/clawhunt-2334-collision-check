@@ -11,6 +11,9 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from tests.support import add_lead, add_user, detect
+from tests.conftest import requires_database
+
+pytestmark = requires_database
 
 USCC_DEMO = "DEM9133010MA2AB1X2"
 
@@ -18,7 +21,6 @@ FORBIDDEN_KEYS = {
     "owner_user_id", "owner_id", "owner_name", "created_by", "created_by_name",
     "user_id", "rep_name", "staff_id", "sales_rep_id",
 }
-
 
 def _all_keys(node):
     if isinstance(node, dict):
@@ -28,7 +30,6 @@ def _all_keys(node):
     elif isinstance(node, list):
         for item in node:
             yield from _all_keys(item)
-
 
 def test_strong_hit_hides_other_rep_identity(session, org_id, actor):
     rep = add_user(session, org_id, "王小明")
@@ -52,7 +53,6 @@ def test_strong_hit_hides_other_rep_identity(session, org_id, actor):
     assert "王小明" not in text
     assert set(_all_keys(payload)).isdisjoint(FORBIDDEN_KEYS)
 
-
 @pytest.mark.needs_cjk_trigrams
 def test_weak_hit_hides_other_rep_identity(session, org_id, actor):
     rep = add_user(session, org_id, "李四")
@@ -71,7 +71,6 @@ def test_weak_hit_hides_other_rep_identity(session, org_id, actor):
     assert str(rep.id) not in text
     assert "李四" not in text
     assert set(_all_keys(result.model_dump(mode="json"))).isdisjoint(FORBIDDEN_KEYS)
-
 
 def test_api_response_hides_other_rep_identity(session, org_id, actor):
     rep = add_user(session, org_id, "赵六")
@@ -97,7 +96,6 @@ def test_api_response_hides_other_rep_identity(session, org_id, actor):
     assert str(rep.id) not in response.text
     assert "赵六" not in response.text
     assert set(_all_keys(body)).isdisjoint(FORBIDDEN_KEYS)
-
 
 def test_owner_type_is_a_bucket_not_an_identity(session, org_id, actor):
     rep = add_user(session, org_id, "孙七")

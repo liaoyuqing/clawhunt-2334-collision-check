@@ -14,6 +14,9 @@ from datetime import timedelta
 from app.normalize import normalize_company_name
 from app.rules import SUBSTRING_MAX_NAME_LEN
 from tests.support import NOW, add_lead, add_user, detect
+from tests.conftest import requires_database
+
+pytestmark = requires_database
 
 USCC_A = "DEM9133010MA2AB1X2"
 USCC_B = "DEM9133010MA2AB1Y3"
@@ -26,7 +29,6 @@ LONG_NAME_CITY = "杭州市云启智造科技发展集团有限公司未来科�
 # 21 characters, one character differs -> similarity 0.8333 (< 0.85).
 NEAR_MISS = "杭州云启智造科技发展集团有限公司余杭分公司"
 NEAR_MISS_TYPO = "杭州云启智造科技发展集团有限公司余杭分公可"
-
 
 # ---------------------------------------------------------------- rule 1
 def test_rule1_uscc_exact_is_strong(session, org_id, actor):
@@ -54,7 +56,6 @@ def test_rule1_uscc_exact_is_strong(session, org_id, actor):
     assert result.matched_registered_at == lead.registered_at
     assert result.suggestion == "block"
 
-
 def test_rule1_uscc_is_case_and_separator_insensitive(session, org_id, actor):
     rep = add_user(session, org_id, "顾问乙")
     add_lead(session, org_id, company_name="苏州金诚供应链管理服务有限公司", uscc=USCC_B, owner=rep)
@@ -66,7 +67,6 @@ def test_rule1_uscc_is_case_and_separator_insensitive(session, org_id, actor):
     )
     assert result.level == "strong"
     assert result.matched_rules == ["uscc_exact"]
-
 
 def test_rule1_uscc_mismatch_is_not_a_collision(session, org_id, actor):
     add_lead(session, org_id, company_name="宁波恒达新材料科技股份有限公司", uscc=USCC_A)
@@ -80,7 +80,6 @@ def test_rule1_uscc_mismatch_is_not_a_collision(session, org_id, actor):
     assert result.level == "none"
     assert result.matched_lead_id is None
     assert result.suggestion is None
-
 
 # ---------------------------------------------------------------- rule 2
 def test_rule2_mobile_hash_exact_is_strong(session, org_id, actor):
@@ -101,7 +100,6 @@ def test_rule2_mobile_hash_exact_is_strong(session, org_id, actor):
     assert result.matched_rules == ["mobile_hash_exact"]
     assert result.matched_lead_id == lead.id
 
-
 def test_rule2_mobile_different_is_not_a_collision(session, org_id, actor):
     add_lead(
         session, org_id,
@@ -115,7 +113,6 @@ def test_rule2_mobile_different_is_not_a_collision(session, org_id, actor):
         actor=actor,
     )
     assert result.level == "none"
-
 
 # ---------------------------------------------------------------- rule 3
 def test_rule3_name_norm_exact_is_strong(session, org_id, actor):
@@ -133,7 +130,6 @@ def test_rule3_name_norm_exact_is_strong(session, org_id, actor):
     assert result.matched_rules == ["company_name_norm_exact"]
     assert result.matched_lead_id == lead.id
 
-
 def test_rule3_same_name_in_another_org_is_not_a_collision(session, org_id, actor):
     other_org = uuid.uuid4()
     add_lead(session, other_org, company_name="杭州星河智造科技有限公司")
@@ -143,7 +139,6 @@ def test_rule3_same_name_in_another_org_is_not_a_collision(session, org_id, acto
         actor=actor,
     )
     assert result.level == "none"
-
 
 # ---------------------------------------------------------------- rule 4
 @pytest.mark.needs_cjk_trigrams
@@ -160,13 +155,11 @@ def test_rule4_similarity_at_or_above_085_is_weak(session, org_id, actor):
     assert result.similarity is not None and result.similarity >= 0.85
     assert result.suggestion == "confirm_duplicate"
 
-
 def test_rule4_similarity_below_085_is_not_a_collision(session, org_id, actor):
     add_lead(session, org_id, company_name=NEAR_MISS)
     result = detect(session, org_id, company_name=NEAR_MISS_TYPO, actor=actor)
     assert result.level == "none"
     assert result.similarity is None
-
 
 def test_rule4_candidate_contains_stored_name_is_weak(session, org_id, actor):
     lead = add_lead(
@@ -182,7 +175,6 @@ def test_rule4_candidate_contains_stored_name_is_weak(session, org_id, actor):
     assert result.level == "weak"
     assert result.matched_lead_id == lead.id
     assert "company_name_containment" in result.matched_rules
-
 
 @pytest.mark.needs_cjk_trigrams
 def test_rule4_containment_only_below_similarity_is_weak(session, org_id, actor):
@@ -209,7 +201,6 @@ def test_rule4_containment_only_below_similarity_is_weak(session, org_id, actor)
         "containment branch, measured similarity=%r" % (result.similarity,)
     )
 
-
 def test_rule4_long_candidate_uses_like_fallback(session, org_id, actor):
     """A candidate longer than 64 characters must still find a stored name inside it.
 
@@ -230,7 +221,6 @@ def test_rule4_long_candidate_uses_like_fallback(session, org_id, actor):
     assert result.matched_lead_id == lead.id
     assert "company_name_containment" in result.matched_rules
 
-
 def test_rule4_stored_name_contains_candidate_is_weak(session, org_id, actor):
     add_lead(
         session, org_id,
@@ -244,14 +234,12 @@ def test_rule4_stored_name_contains_candidate_is_weak(session, org_id, actor):
     assert result.level == "weak"
     assert "company_name_containment" in result.matched_rules
 
-
 def test_rule4_containment_shorter_side_under_four_chars_is_not_a_collision(
     session, org_id, actor
 ):
     add_lead(session, org_id, company_name="杭州云启智造科技有限公司")
     result = detect(session, org_id, company_name="云启智", actor=actor)
     assert result.level == "none"
-
 
 # ---------------------------------------------------------- suggestions
 def test_suggestion_block_when_strong_and_other_rep(session, org_id, actor):
@@ -271,7 +259,6 @@ def test_suggestion_block_when_strong_and_other_rep(session, org_id, actor):
     assert result.matched_owner_type == "other_rep"
     assert result.suggestion == "block"
 
-
 def test_suggestion_block_when_strong_and_owned_by_self(session, org_id, actor):
     add_lead(
         session, org_id,
@@ -288,7 +275,6 @@ def test_suggestion_block_when_strong_and_owned_by_self(session, org_id, actor):
     assert result.matched_owner_type == "self"
     assert result.suggestion == "block"
 
-
 def test_suggestion_claim_from_pool_when_strong_and_public_pool(session, org_id, actor):
     add_lead(
         session, org_id,
@@ -298,7 +284,6 @@ def test_suggestion_claim_from_pool_when_strong_and_public_pool(session, org_id,
     result = detect(session, org_id, company_name="台州金博机械有限公司", actor=actor)
     assert result.matched_owner_type == "public_pool"
     assert result.suggestion == "claim_from_pool"
-
 
 def test_suggestion_claim_from_pool_for_uscc_hit_in_pool(session, org_id, actor):
     add_lead(
@@ -316,7 +301,6 @@ def test_suggestion_claim_from_pool_for_uscc_hit_in_pool(session, org_id, actor)
     assert result.matched_owner_type == "public_pool"
     assert result.suggestion == "claim_from_pool"
 
-
 def test_suggestion_confirm_duplicate_for_weak_containment(session, org_id, actor):
     add_lead(
         session, org_id,
@@ -331,7 +315,6 @@ def test_suggestion_confirm_duplicate_for_weak_containment(session, org_id, acto
     assert result.level == "weak"
     assert result.suggestion == "confirm_duplicate"
 
-
 @pytest.mark.needs_cjk_trigrams
 def test_suggestion_confirm_duplicate_for_weak_similarity(session, org_id, actor):
     add_lead(session, org_id, company_name=LONG_NAME)
@@ -339,7 +322,6 @@ def test_suggestion_confirm_duplicate_for_weak_similarity(session, org_id, actor
     assert result.level == "weak"
     assert result.matched_rules == ["company_name_similarity"]
     assert result.suggestion == "confirm_duplicate"
-
 
 def test_suggestion_confirm_duplicate_even_when_owned_by_other_rep(
     session, org_id, actor

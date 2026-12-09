@@ -19,10 +19,12 @@ from app.main import app
 from app.rules import REASON_CODES
 from app.validation import CandidateError
 from tests.support import add_lead, add_user
+from tests.conftest import requires_database
+
+pytestmark = requires_database
 
 ORG = uuid.UUID("00000000-0000-4000-8000-0000000000ff")
 VALID_USCC = "DEM9133010MA2AB1X2"
-
 
 class _StatementCounter:
     """Counts the SQL statements an engine sends while it is active."""
@@ -42,10 +44,8 @@ class _StatementCounter:
     def _count(self, conn, cursor, statement, parameters, context, executemany):
         self.statements += 1
 
-
 def _client() -> TestClient:
     return TestClient(app)
-
 
 def test_service_layer_rejects_malformed_candidate(session, engine):
     """The matcher refuses a malformed candidate without querying the database."""
@@ -59,7 +59,6 @@ def test_service_layer_rejects_malformed_candidate(session, engine):
             detect_collision(session, ORG, CollisionCandidate(company_name="某个虚构企业有限公司", contact_mobile="1380000a"))
     assert counter.statements == 0
 
-
 def test_service_layer_rejects_negative_org_id(session, engine):
     counter = _StatementCounter(engine)
     with counter:
@@ -68,7 +67,6 @@ def test_service_layer_rejects_negative_org_id(session, engine):
         with pytest.raises(CandidateError):
             detect_collision(session, None, CollisionCandidate(company_name="某个虚构企业有限公司"))
     assert counter.statements == 0
-
 
 @pytest.mark.parametrize(
     "payload",
@@ -90,14 +88,12 @@ def test_http_layer_rejects_malformed_payload(payload):
     )
     assert response.status_code == 422
 
-
 def test_http_layer_rejects_non_uuid_org_id():
     response = _client().post(
         "/api/v1/organizations/-1/collision-checks",
         json={"company_name": "某个虚构企业有限公司"},
     )
     assert response.status_code == 422
-
 
 def test_reason_is_always_one_of_the_known_codes(session, org_id, actor):
     """Whatever the outcome, the reason is an identifier from the closed set."""
@@ -122,7 +118,6 @@ def test_reason_is_always_one_of_the_known_codes(session, org_id, actor):
         assert result.reason in REASON_CODES
         assert isinstance(result.reason, str)
         assert result.reason.strip() == result.reason
-
 
 def test_http_reason_is_one_of_the_known_codes(session, org_id):
     response = _client().post(

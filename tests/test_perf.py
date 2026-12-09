@@ -11,16 +11,17 @@ import pytest
 
 from app.collision import CollisionCandidate, detect_collision
 from tests.support import NOW, SETTINGS
+from tests.conftest import requires_database
+
+pytestmark = requires_database
 
 ITERATIONS = 300
 WARMUP = 30
-
 
 def _percentile(values: list[float], percent: float) -> float:
     ordered = sorted(values)
     rank = max(1, math.ceil(percent / 100.0 * len(ordered)))
     return ordered[rank - 1]
-
 
 def _candidates(sample_names: list[str], count: int) -> list[CollisionCandidate]:
     """A realistic mix: pure misses, exact names and near-duplicates."""
@@ -41,7 +42,6 @@ def _candidates(sample_names: list[str], count: int) -> list[CollisionCandidate]
             )
         )
     return out
-
 
 @pytest.mark.perf
 def test_p95_under_50ms_on_100k_leads(session, perf_dataset):

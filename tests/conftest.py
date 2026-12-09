@@ -19,13 +19,24 @@ import pytest
 BASE_DIR = Path(__file__).resolve().parents[1]
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
-if not TEST_DATABASE_URL:
-    raise RuntimeError(
-        "TEST_DATABASE_URL is required, for example "
-        "postgresql+psycopg://user:password@host:port/dbname"
-    )
 
-os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
+# Without a database the suite is still runnable: every module that needs SQL is
+# skipped with a reason, and tests/test_rules_offline.py (pure Python) still runs.
+# That keeps `pip install -r requirements.txt && pytest` working on a bare machine
+# and makes the offline rule check the first thing a reader can execute.
+NO_DATABASE_REASON = (
+    "TEST_DATABASE_URL is not set: this module needs PostgreSQL 16 + pg_trgm 1.6 "
+    "with a UTF-8 ctype. Set TEST_DATABASE_URL to run it; the rule logic is "
+    "verified offline by python scripts/check_rules_offline.py (no database)."
+)
+
+requires_database = pytest.mark.skipif(
+    not TEST_DATABASE_URL,
+    reason=NO_DATABASE_REASON,
+)
+
+if TEST_DATABASE_URL:
+    os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
 os.environ.setdefault("PHONE_HASH_SALT", "pytest-salt-2334")
 
 from alembic import command  # noqa: E402
@@ -59,8 +70,14 @@ def cjk_trigrams(engine) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _require_cjk_trigrams(request, cjk_trigrams):
+def _require_cjk_trigrams(request):
     """Skip the similarity-dependent tests when the database cannot do trigrams."""
+    marker = request.node.get_closest_marker("needs_cjk_trigrams")
+    if not TEST_DATABASE_URL:
+        if marker is not None:
+            pytest.skip(NO_DATABASE_REASON)
+        return
+    cjk_trigrams = request.getfixturevalue("cjk_trigrams")
     if cjk_trigrams:
         return
     marker = request.node.get_closest_marker("needs_cjk_trigrams")

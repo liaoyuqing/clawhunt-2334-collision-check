@@ -212,20 +212,20 @@ python -m pytest -m 'not perf'         # 跳过 10 万条性能用例
 - `tests/test_api.py`：端点契约、422/400 分支；
 - `tests/test_perf.py`：10 万条库 P95 < 50 ms（`-m perf`）。
 
-## 7.5 两种验证方式：离线与在线
+## 7.5 三种验证方式：无库裸跑、离线校验、在线全量
 
 | 方式 | 命令 | 需要什么 | 覆盖 |
 | --- | --- | --- | --- |
-| 离线 | `python scripts/check_rules_offline.py` | 只需 Python 3.11，**零第三方包、零数据库** | 四条规则的判定内核：USCC/手机号精确、归一名精确、similarity ≥ 0.85、互相包含且较短者 ≥ 4 字；含「相似度 < 0.85 但互相包含」与「> 64 字长候选名」两个反例 |
-| 在线 | `TEST_DATABASE_URL=... python -m pytest` | PostgreSQL 16 + pg_trgm 1.6 + UTF-8 locale（见 §1.2） | 全部 55 条：含真实 SQL、90 天窗口、org 隔离、返回体隐私、HTTP 层与 10 万条性能（`-m perf`） |
+| ① 裸跑 pytest | `pip install -r requirements.txt && python -m pytest` | 不需要数据库 | 19 passed, 51 skipped（19 = 11 条冻结夹具 + 2 条 parity/兜底 + 1 条脚本自身 + 5 条 preflight），exit 0 |
+| ② 离线规则校验 | `python scripts/check_rules_offline.py` | 只需 Python 3.11，零第三方包、零数据库 | 四条规则判定内核 11 例 + parity + 兜底断言，末行 `RESULT: PASS`，exit 0/1 |
+| ③ 在线全量 | `TEST_DATABASE_URL=... python -m pytest` | PostgreSQL 16 + pg_trgm 1.6 + UTF-8 ctype（见 §1.2） | 69 passed（C.UTF-8）/ 65 passed, 4 skipped（C locale）；含真实 SQL、90 天窗口、org 隔离、隐私、HTTP 与 `-m perf` |
 
-离线脚本的 `similarity()` 用 pg_trgm 的三元组定义复现（前两个空格、后一个空格、3 字窗口），
-与 PostgreSQL 16.16 + pg_trgm 1.6 实测的 `0.8787879` 逐位一致，并在日志里打印这条 parity 断言；
-判定谓词直接 import `app/containment.py`，所以离线与在线**不会出现两份实现漂移**。
+未设置 `TEST_DATABASE_URL` 时 `tests/conftest.py` 不再抛异常，而是给需要数据库的模块打 skip 并打印原因，
+所以`pip install` 之后第一条能跑通的命令就是 `python -m pytest`，退出码 0；
+离线脚本的 `similarity()` 用 pg_trgm 三元组定义复现，与 PostgreSQL 16.16 + pg_trgm 1.6 实测的 `0.8787879` 逐位一致。
+判定谓词直接 import `app/containment.py`，离线与在线不会出现两份实现漂移。
 
-用例总数口径：C.UTF-8 库 `55 passed`（`-m 'not perf'` 时 55 passed / 1 deselected）；
-纯 C locale 库 `51 passed, 4 skipped`（4 条依赖相似度的用例显式跳过并打印原因）。
-离线脚本的真实输出见 `docs/checks/offline-rules.log`（末行 `RESULT: PASS`）。
+证据：`docs/checks/pytest-nodb.log`（裸跑）、`docs/checks/offline-rules.log`、`docs/checks/pytest-final.log`（两种库）。
 
 ## 8. 性能测试
 
